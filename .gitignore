@@ -1,0 +1,6 @@
+build/
+*.asi
+*.log
+*.obj
+*.pdb
+*.zip

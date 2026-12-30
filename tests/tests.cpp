@@ -1,0 +1,260 @@
+#include "../src/DroneLock.cpp"
+#include <cassert>
+static uint64_t current,args[8],result[4];static unsigned argcalls,requests,clears,cinemaChanges;
+static bool allowed,driving;
+void initHash(uint64_t h){current=h;argcalls=0;}
+void pushArg(uint64_t a){assert(argcalls<8);args[argcalls++]=a;}
+uint64_t* respond(){
+    result[0]=0;
+    switch(current){
+    case 0xBD224F14ACBC17C1ull:result[0]=driving;break;
+    case 0xEC17F3A2877D9F8Full:result[0]=allowed;break;
+    case 0x5ACC207E04945AEFull:result[0]=0x41000000;break;
+    case 0x6BE770A989A03770ull:requests++;break;
+    case 0xCC6B9B7C4603EBF7ull:clears++;break;
+    case 0xD505EC79F6B13A40ull:cinemaChanges++;break;
+    }
+    return result;
+}
+int main(){
+    for(int m=0;m<16;m++)
+        assert(freecamShortcut(m&1,m&2,m&4,m&8)==(m==1||m==3));
+    puts("PASS: F3 and Ctrl+F3 toggle Freecam, Shift and Alt excluded");
+    vise_draw_api_v1 hud{};
+    hud.viewport_width=2560;hud.viewport_height=1440;
+    static int labels;static bool paused;
+    hud.draw_rect=[](void*,float x,float y,float w,float h,float,float,float,float,float){
+        assert(x>2100 && y>1200 && x+w<2560 && y+h<1440);
+    };
+    hud.draw_text=[](void*,float,float,vise_str_view_t t,float,float,float,float,float,int32_t){
+        assert(strcmp(t.data,(labels%2)?"F2":paused?"RESUME":"PAUSE")==0);++labels;
+    };
+    g_pauseReady=true;droneHud(nullptr,&hud);assert(!labels);
+    g_showPause=true;droneHud(nullptr,&hud);assert(labels==2);
+    paused=true;g_pauseWanted=true;droneHud(nullptr,&hud);assert(labels==4);
+    g_showPause=false;g_pauseWanted=false;droneHud(nullptr,&hud);assert(labels==4);
+    puts("PASS: bottom right Pause and Resume labels, F2 key and hidden on exit");
+    XINPUT_GAMEPAD raw{};
+    raw.sThumbLX=24000;raw.sThumbLY=-22000;raw.sThumbRX=13000;raw.sThumbRY=-16500;
+    raw.bLeftTrigger=40;raw.bRightTrigger=210;
+    raw.wButtons=XINPUT_GAMEPAD_RIGHT_SHOULDER|XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_DPAD_DOWN;
+    auto game=raw;cameraControls(game,true);
+    assert(!game.sThumbLX&&!game.sThumbLY&&!game.sThumbRX&&!game.sThumbRY);
+    assert(!game.bLeftTrigger&&!game.bRightTrigger&&game.wButtons==(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_DPAD_DOWN));
+    assert(axis(raw.sThumbLX)>0&&axis(raw.sThumbLY)<0);
+    auto restored=raw;cameraControls(restored,false);assert(!memcmp(&raw,&restored,sizeof(raw)));
+    puts("PASS: camera reads sticks, aircraft receives neutral axes, exit restores inputs");
+    vhInit=initHash;vhPush=pushArg;vhCall=respond;
+    FlightSession vehicle{};DroneSample sample{};sample.stamp=400;
+    vehicle.drive(sample);assert(!requests&&!sample.driving);
+    allowed=true;vehicle.drive(sample);vehicle.drive(sample);assert(requests==1);
+    driving=true;vehicle.drive(sample);assert(sample.driving);
+    vehicle.finish();assert(clears==1&&cinemaChanges==2);
+    FlightSession prior{};prior.drive(sample);prior.finish();assert(clears==1&&requests==1&&cinemaChanges==2);
+    puts("PASS: vehicle request, eligibility, cleanup, pre-existing Auto Drive");
+    assert(actionId("input_jump")==0xd9d0e1c0u);
+    DroneChord chord;
+    assert(!chord.edge(false,true,false,false));
+    assert(!chord.edge(true,true,false,false));
+    assert(!chord.edge(true,false,false,false));
+    assert(chord.edge(true,true,false,false)==1);
+    assert(!chord.edge(true,true,false,true));
+    assert(chord.edge(false,false,true,true)==-1);
+    assert(axis(350)==0&&axis(-32768)==-1&&axis(32767)==1);
+    CamFrame f{};f.pos={2,-5,1,1};f.fwd={0,1,0,0};f.right={1,0,0,0};f.up={0,0,1,0};f.fov=53;
+    FlyingCamera c;
+    DroneSample v{};v.id=1;v.target={34,32,0,0};
+    c.step(f,v,.033f);assert(fabsf(f.pos.x-2)<.001&&f.fov==53);
+    v.target.x+=3;c.step(f,v,.033f);assert(fabsf(f.pos.x-5)<.001);
+    v.strafe=1;v.lift=1;c.step(f,v,.033f);assert(f.pos.x>5&&f.pos.z>1);
+    v.tilt=1;v.pan=1;v.zoom=-1;
+    for(int i=0;i<300;i++)c.step(f,v,.033f);
+    assert(f.fov==12&&finite3(f.pos)&&fabsf(dot3(f.right,f.fwd))<.001f&&fabsf(dot3(f.up,f.up)-1)<.001f);
+    puts("PASS: chord edges, deadzone, anchor tracking, flight, rotation, zoom");
+
+    assert(bumperYaw(XINPUT_GAMEPAD_LEFT_SHOULDER,0)<0);
+    assert(bumperYaw(XINPUT_GAMEPAD_RIGHT_SHOULDER,0)>0);
+    assert(bumperYaw(XINPUT_GAMEPAD_RIGHT_SHOULDER|XINPUT_GAMEPAD_LEFT_SHOULDER,1)==0);
+    DroneChord controls;
+    assert(controls.edge(true,false,false,true,true)==2);
+    assert(!controls.edge(true,false,false,true,true,true));
+    assert(!controls.edge(false,false,true,true,false,true));
+    assert(controls.edge(true,false,false,true,true,true)==2);
+    assert(controls.edge(true,true,false,true,false,true)==-1);
+    DroneSample follow{};follow.id=5;follow.target={1,2,3,0};
+    CamFrame shot{};shot.pos={1,-3,6,1};shot.fwd={0,1,0,0};
+    shot.up={0,0,1,0};shot.right={1,0,0,0};shot.fov=47;
+    FlyingCamera cam;cam.step(shot,follow,.03f);
+    cam.velocity={3,1,2,0};cam.pan=.9f;cam.tilt=-.5f;
+    follow.locked=true;follow.headingValid=true;follow.heading=0;
+    follow.lift=follow.strafe=follow.zoom=follow.pan=1;
+    cam.step(shot,follow,.03f);
+    assert(shot.pos.y==-3&&shot.pos.x==1&&shot.pos.z==6&&shot.fov==47);
+    follow.target={3,4,203,0};follow.heading=1.57079633f;
+    cam.step(shot,follow,.03f);
+    assert(fabsf(shot.pos.x-8)<.001&&fabsf(shot.pos.y-4)<.001&&shot.pos.z==206);
+    assert(fabsf(shot.fwd.x+1)<.001&&fabsf(shot.fwd.y)<.001&&shot.fov==47);
+    for(int i=0;i<1000;i++){
+        follow.heading=remainderf(.02f*i,6.2831853f);
+        cam.step(shot,follow,.03f);
+        assert(fabsf(hypotf(cam.offset.x,cam.offset.y)-5)<.001f);
+        assert(fabsf(dot3(cam.offset,shot.fwd)+5)<.001f);
+    }
+    auto last=shot;follow.locked=false;follow.lift=follow.strafe=follow.zoom=follow.pan=0;
+    cam.step(shot,follow,.03f);assert(fabsf(last.pos.x-shot.pos.x)<.001f&&last.fov==shot.fov);
+    FlightSession lock{};lock.flying=true;lock.ownCam=lock.ownDrive=true;
+    lock.setLock(true,10);lock.takeover(true,false,20);assert(!lock.manual&&lock.ownDrive);
+    lock.takeover(false,false,30);lock.takeover(true,false,40);
+    assert(lock.manual&&lock.locked&&lock.flying&&!lock.ownDrive&&!lock.ownCam);
+    {   // LT and RT belong to the game's Auto Drive speed while it runs; steering takes over.
+        FlightSession p{};p.flying=p.ownCam=p.ownDrive=true;p.start=0;p.setLock(true,5000);
+        p.watchAuto(true,5000);p.takeover(false,false,5010);
+        for(int t=5020;t<9000;t+=20){p.watchAuto(true,t);p.takeover(false,(t/200)&1,t);}
+        assert(!p.manual&&p.ownDrive&&p.ownCam);
+        p.watchAuto(false,9000);p.watchAuto(true,9200);p.watchAuto(false,9300);p.watchAuto(false,9600);
+        assert(!p.manual&&p.ownDrive);                    // a short gap is not the end
+        auto q=p;q.takeover(true,false,9610);assert(q.manual&&!q.ownDrive&&q.locked);
+        p.watchAuto(false,9700);assert(p.manual&&!p.ownDrive&&!p.ownCam&&p.locked&&p.flying);
+        FlightSession soon{};soon.ownDrive=true;soon.start=100;soon.setLock(true,200);
+        soon.takeover(false,false,210);soon.takeover(false,true,220);assert(!soon.manual);   // still starting
+        soon.takeover(false,true,4400);assert(soon.manual);  // it never started: pedals drive
+        FlightSession own{};own.setLock(true,10000);own.takeover(false,false,10010);
+        own.takeover(false,true,10020);assert(own.manual);   // no Auto Drive: pedals drive
+        FlightSession open{};open.watchAuto(true,1);open.watchAuto(false,2);open.watchAuto(false,900);
+        assert(!open.manual&&!open.autoOn);                  // while framing nothing is taken over
+        puts("PASS: Auto Drive speed keys, steering takeover, hand back when it ends");
+    }
+    driving=false;lock.drive(sample);assert(requests==1);
+    lock.setLock(false,50);assert(!lock.locked&&!lock.manual);
+    sample.air=true;lock.drive(sample);assert(requests==1&&!lock.ownCam);
+    {   // Aiming while locked: the shot steps aside and comes back
+        SetEnvironmentVariableW(L"VI_AIM_VIEW",nullptr);assert(!sightInUse(1000));
+        auto say=[](ULONGLONG t){wchar_t b[32];swprintf(b,32,L"%llu",t);SetEnvironmentVariableW(L"VI_AIM_VIEW",b);};
+        say(1200);assert(sightInUse(1000)&&!sightInUse(1200)&&!sightInUse(5000));
+        say(90000);assert(!sightInUse(1000));SetEnvironmentVariableW(L"VI_AIM_VIEW",L"x");assert(!sightInUse(1000));
+        SetEnvironmentVariableW(L"VI_AIM_VIEW",nullptr);
+        StepAside a;assert(!a.step(true,false,1000)&&a.step(true,true,1010)&&a.step(true,false,1100)&&!a.step(true,false,1161));
+        assert(a.step(true,true,2000)&&!a.step(false,true,2001)&&!a.step(true,false,2002));
+        puts("PASS: locked shot steps aside while aiming and returns, no other mod needed");
+    }
+    DroneChord leave;
+    assert(leave.edge(true,false,true,true,false,true)==-1);
+    assert(!leave.edge(true,false,true,true,false,true));
+    XINPUT_GAMEPAD press{};bool heldB=false;
+    press.wButtons=XINPUT_GAMEPAD_B|XINPUT_GAMEPAD_DPAD_DOWN;hideExitChord(press,true,heldB);
+    assert(press.wButtons==XINPUT_GAMEPAD_DPAD_DOWN);
+    press.wButtons=XINPUT_GAMEPAD_B;hideExitChord(press,false,heldB);assert(!press.wButtons);
+    press.wButtons=0;hideExitChord(press,false,heldB);
+    press.wButtons=XINPUT_GAMEPAD_B;hideExitChord(press,true,heldB);assert(press.wButtons==XINPUT_GAMEPAD_B);
+    puts("PASS: Down + B exits while locked, B hidden from the game until released");
+
+    // Rigid aircraft mount against a fake entity laid out like the game's.
+    alignas(16) static BYTE heli[0x100]{};
+    auto pose=[&](float yaw,float pitch,float bank,float px,float py,float pz){
+        float cy=cosf(yaw),sy=sinf(yaw),cp=cosf(pitch),sp=sinf(pitch),cb=cosf(bank),sb=sinf(bank);
+        Vec4 fw{cy*cp,sy*cp,sp,0},r0{sy,-cy,0,0},u0{-cy*sp,-sy*sp,cp,0};
+        Vec4 r{r0.x*cb+u0.x*sb,r0.y*cb+u0.y*sb,r0.z*cb+u0.z*sb,0},u{u0.x*cb-r0.x*sb,u0.y*cb-r0.y*sb,u0.z*cb-r0.z*sb,0};
+        memcpy(heli+0x40,&r,12);memcpy(heli+0x50,&fw,12);memcpy(heli+0x60,&u,12);
+        short cell[2]={short(floorf(px/32)),short(floorf(py/32))};
+        float p[3]={px-32*cell[0],py-32*cell[1],pz};
+        memcpy(heli+0x70,p,12);memcpy(heli+0x7C,cell,4);
+    };
+    pose(.3f,0,0,-3000,350,100);
+    DroneSample air{};air.id=9;air.active=air.car=air.air=true;air.target={-2999.6f,350.5f,100.4f,0};
+    CamFrame fr{};fr.pos={8.7f,-1.2f,101,1};fr.fwd={0,1,0,0};fr.right={1,0,0,0};fr.up={0,0,1,0};fr.fov=60;
+    FlyingCamera rigid;rigid.step(fr,air,.016f);
+    auto framed=fr;
+    air.locked=true;air.craft=(uintptr_t)heli;rigid.step(fr,air,.016f);
+    assert(fabsf(fr.pos.x-framed.pos.x)<.002f&&fabsf(fr.pos.z-framed.pos.z)<.002f&&fabsf(fr.fwd.y-framed.fwd.y)<.001f);
+    auto inBody=[&](Vec4& at,Vec4& dir,Vec4& up){
+        Rig g;assert(readRig((uintptr_t)heli,air.target,g));
+        auto b=localPivot(g.pos,fr.pos);
+        at=FlyingCamera::into(g,{fr.pos.x-b.x,fr.pos.y-b.y,fr.pos.z-b.z,0});
+        dir=FlyingCamera::into(g,fr.fwd);up=FlyingCamera::into(g,fr.up);
+    };
+    Vec4 a0,d0,u0,a1,d1,u1;inBody(a0,d0,u0);
+    for(int i=0;i<4000;i++){
+        float t=i*.016f,px=-3000+40*t,py=350+15*t,pz=100+5*sinf(t);
+        pose(.3f+.4f*t,-.45f*sinf(t),.7f*sinf(.7f*t),px,py,pz);
+        // The script's player position lags and wobbles; the mount must not care.
+        air.target={px+.4f*sinf(9*t)-.6f,py+.5f,pz+.4f,0};
+        fr.fwd={0,1,0,0};fr.pos={remainderf(px,32.f),remainderf(py,32.f),pz,1};
+        rigid.step(fr,air,.016f);inBody(a1,d1,u1);
+        assert(fabsf(a1.x-a0.x)<.004f&&fabsf(a1.y-a0.y)<.004f&&fabsf(a1.z-a0.z)<.004f);
+        assert(dot3(d1,d0)>.99999f&&dot3(u1,u0)>.99999f&&fr.fov==60&&fr.pos.w==1);
+    }
+    auto before=fr;air.locked=false;air.craft=0;rigid.step(fr,air,.0001f);
+    assert(dot3(before.fwd,fr.fwd)>.9999f&&dot3(before.up,fr.up)>.9999f&&fabsf(before.pos.x-fr.pos.x)<.01f);
+    for(int i=0;i<200;i++)rigid.step(fr,air,.016f);
+    assert(fabsf(fr.right.z)<.001f);
+    air.locked=true;air.craft=1;rigid.step(fr,air,.016f);assert(finite3(fr.pos)&&!rigid.mount);
+    memset(heli,0,sizeof heli);air.craft=(uintptr_t)heli;rigid.step(fr,air,.016f);assert(finite3(fr.pos)&&!rigid.mount);
+    puts("PASS: aircraft lock is rigid through pitch, bank, turns and cells, unlock is seamless, bad data falls back");
+
+    // Far camera, real tiles: entering must not move the view, and tile changes must not show.
+    auto tile=[](CamFrame& c,float x,float y,float z){
+        short k[2]={short(floorf(x/32)),short(floorf(y/32))};
+        c.pos.x=x-32*k[0];c.pos.y=y-32*k[1];c.pos.z=z;memcpy(&c.pos.w,k,4);
+    };
+    auto world=[](const CamFrame& c){short k[2];memcpy(k,&c.pos.w,4);return Vec4{c.pos.x+32*k[0],c.pos.y+32*k[1],c.pos.z,0};};
+    for(int useCraft=0;useCraft<2;useCraft++)for(int a=0;a<360;a+=7)for(int k=0;k<5;k++){
+        const float far_=k==0?.2f:k==1?3.f:k==2?17.f:k==3?24.f:60.f;
+        float px=-4426+a*.9f,py=3296.7f,cx=px+far_*cosf(a*.0174533f),cy=py+far_*sinf(a*.0174533f);
+        pose(.2f,.1f,-.2f,px+.8f,py-.5f,408);
+        DroneSample e{};e.id=100+a;e.active=e.car=e.air=true;e.target={px,py,408.6f,0};e.craft=useCraft?(uintptr_t)heli:0;
+        CamFrame c{};tile(c,cx,cy,412);c.fwd={0,1,0,0};c.right={1,0,0,0};c.up={0,0,1,0};c.fov=60;
+        FlyingCamera fly;fly.step(c,e,.016f);auto w=world(c);
+        assert(fabsf(w.x-cx)<.01f&&fabsf(w.y-cy)<.01f&&fabsf(w.z-412)<.01f);
+        // The game camera swings into other tiles; the drone view must hold.
+        for(int i=0;i<40;i++){
+            e.craft=(useCraft&&i%13!=5)?(uintptr_t)heli:0;   // and a lost lookup must not jump
+            tile(c,cx+20*sinf(i*.7f),cy+20*cosf(i*.9f),412);
+            fly.step(c,e,.016f);w=world(c);
+            assert(fabsf(w.x-cx)<.02f&&fabsf(w.y-cy)<.02f&&fabsf(w.z-412)<.02f);
+        }
+        e.locked=true;e.craft=useCraft?(uintptr_t)heli:0;
+        for(int i=0;i<40;i++){
+            tile(c,cx+20*sinf(i*.7f),cy+20*cosf(i*.9f),412);
+            fly.step(c,e,.016f);w=world(c);
+            assert(fabsf(w.x-cx)<.02f&&fabsf(w.y-cy)<.02f&&fabsf(w.z-412)<.02f);
+        }
+    }
+    puts("PASS: no jump on entry, across tiles, on lock, or when the aircraft lookup drops out");
+
+    assert(padAllowed(true,false,false)&&padAllowed(false,true,false));
+    assert(!padAllowed(false,true,true)&&!padAllowed(false,false,false));
+    {   // Focus lost, then the script stalls, then returns: same shot throughout.
+        DroneSample q{};q.id=77;q.active=q.locked=true;q.target={34,32,0,0};q.stamp=GetTickCount64();
+        auto cam=[]{CamFrame c{};short k[2]={1,1};c.pos={4,-3,2,0};memcpy(&c.pos.w,k,4);c.fwd={0,1,0,0};c.right={1,0,0,0};c.up={0,0,1,0};c.fov=50;return c;};
+        g_on=false;sendSample(q);auto a1=cam();assert(droneFrame(&a1,.016f,q.stamp,false,true));
+        auto a2=cam();a2.pos.x+=3;assert(droneFrame(&a2,.016f,q.stamp+20,false,false));   // no focus
+        assert(fabsf(a2.pos.x-a1.pos.x)<.001f);
+        auto a3=cam();assert(droneFrame(&a3,.016f,q.stamp+5000,false,false)&&fabsf(a3.pos.x-a1.pos.x)<.001f);  // map open, world still
+        auto b3=cam();b3.pos.x+=2;assert(!droneFrame(&b3,.016f,q.stamp+5100,false,false)); // world moves without the script
+        q.stamp+=6000;sendSample(q);auto a4=cam();a4.pos.y+=4;
+        assert(droneFrame(&a4,.016f,q.stamp,false,true)&&fabsf(a4.pos.x-a1.pos.x)<.001f&&fabsf(a4.pos.y-a1.pos.y)<.001f);
+        q.active=false;sendSample(q);auto a5=cam();droneFrame(&a5,.016f,q.stamp+10,false,true);
+        auto a6=cam();assert(!droneFrame(&a6,.016f,q.stamp+2000,false,true));
+    }
+    {   // B or A still held as the map closes belongs to the map; the next press counts.
+        DroneChord m;m.absorb();
+        assert(!m.edge(false,false,true,true));assert(!m.edge(false,false,false,true));assert(m.edge(false,false,true,true)==-1);
+        lastTick=0;assert(!scriptStalled(5000));lastTick=1000;assert(!scriptStalled(1300)&&scriptStalled(1500));lastTick=0;
+    }
+    puts("PASS: shot survives the map, lost focus and a stalled script, controller ignored only when minimised");
+
+    static char seen[256];static float low,edge;
+    hud.draw_rect=[](void*,float x,float y,float w,float h,float,float,float,float,float){
+        assert(x>1900&&x+w<=2560&&y>1020&&y+h<1440);edge=fmaxf(edge,x+w);low=fmaxf(low,y+h);};
+    hud.draw_text=[](void*,float,float,vise_str_view_t t,float,float,float,float,float,int32_t){strcat(seen,t.data);strcat(seen,"|");};
+    auto shown=[&](bool active,bool locked){
+        DroneSample p{};p.stamp=GetTickCount64();p.menu=true;p.active=active;p.locked=locked;p.car=p.air=true;
+        sendSample(p);seen[0]=0;droneHud(nullptr,&hud);return seen;
+    };
+    assert(!strcmp(shown(true,true),"CAMERA LOCKED|A|+|DOWN|UNLOCK|B|+|DOWN|EXIT|"));
+    assert(!strcmp(shown(true,false),"FREECAM|A|+|DOWN|LOCK|B|+|DOWN|EXIT|"));
+    assert(!strcmp(shown(false,false),"X|FREECAM|"));
+    assert(edge>2490&&low>1220&&low<1240);
+    puts("PASS: separate lock and exit prompts at lower right");
+    puts("PASS: bumper yaw, lock controls, level turns, climb, drift, unlock, takeover, aircraft exclusion");
+}
