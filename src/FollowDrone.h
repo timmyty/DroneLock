@@ -3,6 +3,7 @@
 struct DroneSample {
     bool active=false,menu=false,car=false,driving=false;
     bool locked=false,air=false,headingValid=false;
+    bool fixed=false;    // follow is off: the camera keeps its place in the world
     float heading=0;
     uintptr_t craft=0;   // aircraft entity, read by the camera every frame
     unsigned id=0;
@@ -128,8 +129,9 @@ float bumperYaw(WORD buttons,float stick){
 struct DroneChord {
     bool lastX=false,lastB=false,lastA=false;
     int edge(bool menu,bool x,bool b,bool active,bool a=false,bool locked=false){
-        int action=active&&(!locked||menu)&&b&&!lastB ? -1 : menu&&x&&!lastX ? (active?-1:1) : 0;
-        if(!action&&active&&menu&&a&&!lastA)action=2;
+        int action=menu&&x&&!lastX ? (active?-1:1) : 0;          // the start button also ends it
+        if(!action&&active&&menu&&a&&!lastA)action=2;             // lock or unlock
+        if(!action&&active&&locked&&menu&&b&&!lastB)action=3;     // follow on or off
         lastX=x;lastB=b;lastA=a;return action;
     }
     // Buttons already down when the scripts come back closed the map; they are not for the camera.
@@ -244,7 +246,7 @@ struct FlightSession {
     unsigned id=0;
     uint64_t player=0;
     ULONGLONG start=0,nextReport=0;
-    bool locked=false,manual=false,neutral=false;
+    bool locked=false,manual=false,neutral=false,fixed=false;
     ULONGLONG changedAt=0;
     bool autoOn=false;       // the game's Auto Drive was running at the last script tick
     ULONGLONG autoOffAt=0;
@@ -289,7 +291,7 @@ struct FlightSession {
     }
     void finish(){
         releaseDrive();autoOn=false;autoOffAt=0;
-        flying=locked=manual=neutral=false;
+        flying=locked=manual=neutral=fixed=false;
         framingUntil.store(0);
         logf("Follow Drone exit");
     }
@@ -386,12 +388,16 @@ void droneTick(){
         logf("Follow Drone enter car=%d player=%.1f %.1f %.1f",v.car,v.target.x,v.target.y,v.target.z);
     }
     if(session.flying&&event==2)session.setLock(!session.locked,now);
-    v.active=session.flying;v.started=session.changedAt;v.id=session.id;v.locked=session.locked;
+    if(session.flying&&event==3){
+        session.fixed=!session.fixed;session.changedAt=now;
+        logf("Follow Drone follow=%d",!session.fixed);
+    }
+    v.active=session.flying;v.started=session.changedAt;v.id=session.id;v.locked=session.locked;v.fixed=session.fixed;
     v.menu=!cancel&&menu&&now-menuAt>=160;
     bool cinema=clarity.active&&!v.active&&!menu&&!cancel&&flagDrone(0xCE552407408387F8ull);
     clarity.step(menu&&!cancel,!cancel&&(menu||v.active||cinema),now);
     if(!cancel&&menu)reserveStartButton(start,session.flying);
-    // Down + B leaves the drone, so the game must not also act on that B.
+    // Down + B turns follow on and off, so the game must not also act on that B.
     if(!cancel&&(v.active||now<settle)&&(menu||btn(XINPUT_GAMEPAD_B))){
         disableAction(actionId("input_veh_cin_cam"));disableAction(actionId("input_parachute_detach"));
     }
@@ -524,13 +530,30 @@ struct FlyingCamera {
         roll=atan2f(dot3(f.right,u),dot3(f.right,r));
         return true;
     }
+    // Follow off: the shot hangs from a fixed place in the world, wherever the player goes.
+    bool fixed=false;
+    Vec4 place{},shown{};    // that place, and where the last picture was taken, in world metres
     void step(CamFrame& f,const DroneSample& v,float dt){
         Rig g;const bool have=v.craft&&readRig(v.craft,v.target,g);
         const Vec4 player=tileLocal(v.target,f.pos),body=have?tileLocal(g.pos,f.pos):player;
-        const Vec4 anchor=have?body:player;
-        if(id==v.id)hang(have,player,body);
-        move(f,v,dt,anchor,have,g);
+        if(id!=v.id)fixed=false;
+        if(v.fixed&&id==v.id){
+            if(!fixed){fixed=true;place=shown;offset=velocity={};mount=0;tracking=false;}
+            // Measured from the player, so the 32 m tiles never matter, however far away he is.
+            const Vec4 spot{player.x+(place.x-v.target.x),player.y+(place.y-v.target.y),player.z+(place.z-v.target.z),0};
+            DroneSample still=v;still.craft=0;still.air=still.headingValid=false;
+            move(f,still,dt,spot,false,g);
+        }else{
+            if(fixed){       // from here on it follows again, starting with the view as it is
+                fixed=false;onCraft=have;velocity={};mount=0;tracking=false;
+                const Vec4 from=have?g.pos:v.target;
+                offset={shown.x-from.x,shown.y-from.y,shown.z-from.z,0};
+            }
+            if(id==v.id)hang(have,player,body);
+            move(f,v,dt,have?body:player,have,g);
+        }
         fromPlayer={f.pos.x-player.x,f.pos.y-player.y,f.pos.z-player.z,0};
+        shown={v.target.x+fromPlayer.x,v.target.y+fromPlayer.y,v.target.z+fromPlayer.z,0};
     }
     void move(CamFrame& f,const DroneSample& v,float dt,const Vec4& anchor,bool have,const Rig& g){
         if(id!=v.id){
@@ -551,7 +574,8 @@ struct FlyingCamera {
         if(v.locked){
             velocity={};pan=tilt=0;
             if(bolted(f,v,anchor,have,g)){tracking=false;return;}
-            roll*=expf(-6*dt);if(fabsf(roll)<.0005f)roll=0;
+            if(!v.fixed)roll*=expf(-6*dt);
+            if(fabsf(roll)<.0005f)roll=0;
             if(tracking&&v.headingValid){
                 float delta=remainderf(v.heading-previousHeading,6.2831853f);
                 float c=cosf(delta),sn=sinf(delta);
@@ -618,6 +642,7 @@ bool droneFrame(CamFrame* f,float dt,ULONGLONG now,bool shower,bool focus){
     stalled=false;
     if(flight.id){
         flight.id=0;exitAt=now;exitOffset=flight.fromPlayer;
+        if(dot3(exitOffset,exitOffset)>60.f*60.f)exitAt=0;     // left far behind: a cut, not a dash across town
     }
     if(exitAt&&now-exitAt<350&&finite3(v.target)&&dot3(v.target,v.target)>.01f){
         CamFrame dest=*f;
@@ -669,15 +694,16 @@ void VISE_CALL droneHud(void*,const vise_draw_api_v1* d){
         }
         d->draw_text(d->ctx,words,cy-10*s,viseshim::view(text),1.12f*s,1,1,1,1,VISE_TEXT_ALIGN_RIGHT);
     };
-    if(!v.active){
+    auto startRow=[&](const char* text){
         const WORD b=startButton.load();
-        if(b==XINPUT_GAMEPAD_Y)row(y,"FREECAM","Y",.97f,.82f,.30f);
-        else row(y,"FREECAM",b==XINPUT_GAMEPAD_RIGHT_THUMB?"R3":"X",.94f,.96f,1);
-        return;
-    }
-    const char* state=v.locked?(v.air||!v.car?"CAMERA LOCKED":v.driving?"LOCKED, AUTO DRIVE":"LOCKED, MANUAL"):
+        if(b==XINPUT_GAMEPAD_Y)row(y,text,"Y",.97f,.82f,.30f);
+        else row(y,text,b==XINPUT_GAMEPAD_RIGHT_THUMB?"R3":"X",.94f,.96f,1);
+    };
+    if(!v.active){startRow("FREECAM");return;}
+    const char* state=v.fixed?(v.locked?"CAMERA FIXED":"FREECAM, FIXED"):v.locked?(v.air||!v.car?"CAMERA LOCKED":v.driving?"LOCKED, AUTO DRIVE":"LOCKED, MANUAL"):
         warn?"AUTO DRIVE OFF":v.driving?"AUTO DRIVE":"FREECAM";
-    d->draw_text(d->ctx,x-8*s,y-92*s,viseshim::view(state),1.0f*s,1,warn?.78f:1.f,warn?.35f:1.f,1,VISE_TEXT_ALIGN_RIGHT);
-    row(y-42*s,v.locked?"UNLOCK":"LOCK","A",.55f,.85f,.45f);
-    row(y,"EXIT","B",.95f,.45f,.40f);
+    d->draw_text(d->ctx,x-8*s,y-(v.locked?134:92)*s,viseshim::view(state),1.0f*s,1,warn?.78f:1.f,warn?.35f:1.f,1,VISE_TEXT_ALIGN_RIGHT);
+    row(y-(v.locked?84:42)*s,v.locked?"UNLOCK":"LOCK","A",.55f,.85f,.45f);
+    if(v.locked)row(y-42*s,v.fixed?"FOLLOW ON":"FOLLOW OFF","B",.95f,.45f,.40f);
+    startRow("EXIT");
 }

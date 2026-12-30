@@ -1,7 +1,7 @@
-# DroneLock 1.0.1
+# DroneLock 1.1.0
 ## Freecam, Follow Drone, Camera Lock
 
-A camera mod for single-player GTA VI. Fly a free camera, let it travel with you like a drone, then lock the shot and keep playing while the camera holds its place beside you, your car or your aircraft.
+A camera mod for single-player GTA VI. Fly a free camera, let it travel with you like a drone, then lock the shot and keep playing while the camera holds its place beside you, your car or your aircraft. Or leave the camera standing where it is and walk into your own shot.
 
 ### Install
 
@@ -25,10 +25,10 @@ Hold **D-pad Down** and press **R3** to start. The camera moves with you and kee
 | LB / RB | Turn left / right |
 | D-pad Left / Right | Zoom out / in |
 | **D-pad Down + A** | **Lock or unlock the camera** |
-| D-pad Down + B | Exit at any time |
-| B | Exit while unlocked |
+| **D-pad Down + B** | **While locked: turn follow off or on** |
+| D-pad Down + R3 | Exit at any time |
 
-On the keyboard, use Down Arrow with X, A or B (X starts). I J K L aims, the numpad moves, and Escape exits.
+On the keyboard, use Down Arrow with X (start and exit), A or B. I J K L aims, the numpad moves, and Escape exits.
 
 While you frame the shot, the sticks and triggers only move the camera, also under a parachute. To start with X or Y instead of R3, set `StartButton` under `[Controller]` in `plugins/DroneLock.ini`. With X, the game's own camera choice on D-pad Down is hidden.
 
@@ -41,6 +41,12 @@ Once locked, the normal game controls are yours again and the shot stays in plac
 - **Auto Drive** keeps running. LT and RT change its speed, and steering takes over.
 - **Aiming** a gun or binoculars shows the game's own view. The locked shot returns afterwards.
 - The shot survives opening the map or pause menu and switching to another window.
+
+### Follow off: a camera that stays put
+
+Frame the shot, lock it with D-pad Down + A, then press **D-pad Down + B**. The camera now stands still in the world while you walk, drive or fly around, also towards it. Press D-pad Down + B again and it follows you from the view it has at that moment. You can unlock it with D-pad Down + A to move it, and it still stays behind.
+
+The sticks keep steering relative to the game's own hidden camera behind you. Far away from the camera the game may show the surroundings in less detail.
 
 ### Freecam (keyboard and mouse)
 
@@ -78,6 +84,7 @@ On Windows, run `build.cmd` in an x64 Native Tools prompt of Visual Studio (MSVC
 
 ### Changes
 
+- **1.1.0:** D-pad Down + B turns follow off, so a locked camera stays where it is while you move. D-pad Down + R3 exits, and B no longer does. The prompts on the right show all of it.
 - **1.0.1:** Follow Drone starts with D-pad Down + R3 instead of X, so the game's own camera choices on D-pad Down stay available. Under a parachute the sticks no longer steer while you frame the shot, and B no longer cuts it loose. New setting `StartButton`.
 - **1.0.0:** first public release.
 

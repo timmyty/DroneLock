@@ -358,7 +358,7 @@ template <class F> F fromUser32(const char* name) {
 std::atomic<ULONGLONG> padUntil{0};
 std::atomic<ULONGLONG> framingUntil{0};    // Follow Drone is unlocked: the sticks are the camera's
 std::atomic<bool> manualPad{false};
-std::atomic<ULONGLONG> exitChordUntil{0};   // Follow Drone is flying: Down + B is its exit
+std::atomic<ULONGLONG> exitChordUntil{0};   // Follow Drone is flying: Down + B is its follow switch
 using ReadPad=DWORD (WINAPI*)(DWORD,XINPUT_STATE*);
 ReadPad gamePadReader=nullptr;
 // Hides B from the game from Down + B until B is let go.
@@ -1143,7 +1143,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void*) {
         g_log = _wfopen(logPath, L"w");
         loadIni();
         QueryPerformanceFrequency(&g_freq);
-        logf("DroneLock 1.0.1 for VISE loaded, waiting for the title");
+        logf("DroneLock 1.1.0 for VISE loaded, waiting for the title");
         if (HANDLE t = CreateThread(nullptr, 0, waitForTitle, nullptr, 0, nullptr)) CloseHandle(t);
         installGamePad();
         if (g_mouseLook) hookMouse();
@@ -1160,10 +1160,10 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void*) {
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     if (!vise_host_compatible(host)) return VISE_ERR_ABI_MISMATCH;
     if (!info) return VISE_ERR_INVALID_ARG;
-    *info = {sizeof(*info), VISE_ABI_MAJOR, VISE_ABI_MINOR, viseshim::view("DroneLock"), viseshim::view("1.0.1"), viseshim::view("timmyty")};
+    *info = {sizeof(*info), VISE_ABI_MAJOR, VISE_ABI_MINOR, viseshim::view("DroneLock"), viseshim::view("1.1.0"), viseshim::view("timmyty")};
     viseshim::host = host; viseshim::hostReady = true;
     bool hasHud=host->register_hud && host->unregister_hud && host->register_hud(host->ctx,droneHud,nullptr,&droneHudId)==VISE_OK;
-    viseshim::log(hasHud?"DroneLock 1.0.1 ready with HUD":"DroneLock 1.0.1 ready without HUD");
+    viseshim::log(hasHud?"DroneLock 1.1.0 ready with HUD":"DroneLock 1.1.0 ready without HUD");
     return VISE_OK;
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {

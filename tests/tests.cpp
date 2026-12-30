@@ -70,7 +70,12 @@ int main(){
     assert(!chord.edge(true,false,false,false));
     assert(chord.edge(true,true,false,false)==1);
     assert(!chord.edge(true,true,false,true));
-    assert(chord.edge(false,false,true,true)==-1);
+    assert(!chord.edge(false,false,true,true));            // B alone is nobody's exit any more
+    {DroneChord b;assert(!b.edge(true,false,true,true,false,false));assert(!b.edge(true,false,false,true,false,true));
+     assert(b.edge(true,false,true,true,false,true)==3&&!b.edge(true,false,true,true,false,true));
+     assert(!b.edge(false,false,false,true,false,true)&&!b.edge(false,false,true,true,false,true));
+     assert(b.edge(true,true,false,true,false,true)==-1);}
+    puts("PASS: Down + B switches follow only while locked, the start button exits");
     assert(axis(350)==0&&axis(-32768)==-1&&axis(32767)==1);
     CamFrame f{};f.pos={2,-5,1,1};f.fwd={0,1,0,0};f.right={1,0,0,0};f.up={0,0,1,0};f.fov=53;
     FlyingCamera c;
@@ -149,7 +154,7 @@ int main(){
         puts("PASS: locked shot steps aside while aiming and returns, no other mod needed");
     }
     DroneChord leave;
-    assert(leave.edge(true,false,true,true,false,true)==-1);
+    assert(leave.edge(true,false,true,true,false,true)==3);
     assert(!leave.edge(true,false,true,true,false,true));
     XINPUT_GAMEPAD press{};bool heldB=false;
     press.wButtons=XINPUT_GAMEPAD_B|XINPUT_GAMEPAD_DPAD_DOWN;hideExitChord(press,true,heldB);
@@ -157,7 +162,7 @@ int main(){
     press.wButtons=XINPUT_GAMEPAD_B;hideExitChord(press,false,heldB);assert(!press.wButtons);
     press.wButtons=0;hideExitChord(press,false,heldB);
     press.wButtons=XINPUT_GAMEPAD_B;hideExitChord(press,true,heldB);assert(press.wButtons==XINPUT_GAMEPAD_B);
-    puts("PASS: Down + B exits while locked, B hidden from the game until released");
+    puts("PASS: Down + B hidden from the game until released");
 
     // Rigid aircraft mount against a fake entity laid out like the game's.
     alignas(16) static BYTE heli[0x100]{};
@@ -231,6 +236,29 @@ int main(){
         }
     }
     puts("PASS: no jump on entry, across tiles, on lock, or when the aircraft lookup drops out");
+    for(int useCraft=0;useCraft<2;useCraft++){   // follow off: the shot stays put while he leaves, back on: no jump
+        float px=-4426,py=3296.7f;auto body=[&]{pose(.4f,.2f,-.5f,px+.8f,py-.5f,408);};body();
+        DroneSample e{};e.id=900+useCraft;e.active=e.car=e.air=true;e.target={px,py,408.6f,0};e.craft=useCraft?(uintptr_t)heli:0;
+        CamFrame c{};tile(c,px+9,py-4,412);c.fwd={0,1,0,0};c.right={1,0,0,0};c.up={0,0,1,0};c.fov=60;
+        FlyingCamera fly;fly.step(c,e,.016f);e.locked=true;for(int i=0;i<5;i++){tile(c,px+3,py,410);fly.step(c,e,.016f);}
+        const auto w0=world(c);const Vec4 dir0=c.fwd,up0=c.up;
+        e.fixed=true;
+        for(int i=0;i<6000;i++){                 // up to 3 km away, turning all the time
+            px+=.5f;py-=.2f;body();e.target={px,py,408.6f,0};e.headingValid=true;e.heading=i*.01f;
+            tile(c,px+5*sinf(i*.1f),py+5*cosf(i*.1f),410);fly.step(c,e,.016f);const auto w=world(c);
+            assert(fabsf(w.x-w0.x)<.02f&&fabsf(w.y-w0.y)<.02f&&fabsf(w.z-w0.z)<.02f);
+            assert(dot3(c.fwd,dir0)>.9999f&&dot3(c.up,up0)>.9999f);
+        }
+        e.locked=false;e.strafe=1;for(int i=0;i<60;i++){tile(c,px,py,410);fly.step(c,e,.016f);}   // it can still be moved
+        const auto w1=world(c);assert(hypotf(w1.x-w0.x,w1.y-w0.y)>1.f&&hypotf(w1.x-w0.x,w1.y-w0.y)<30.f);
+        e.strafe=0;e.locked=true;tile(c,px,py,410);fly.step(c,e,.016f);
+        px=w1.x+6;py=w1.y+2;body();e.target={px,py,408.6f,0};tile(c,px,py,410);fly.step(c,e,.016f);const auto w2=world(c);
+        e.fixed=false;tile(c,px,py,410);fly.step(c,e,.016f);auto w3=world(c);
+        assert(fabsf(w3.x-w2.x)<.02f&&fabsf(w3.y-w2.y)<.02f&&fabsf(w3.z-w2.z)<.02f);
+        px+=20;body();e.target={px,py,408.6f,0};tile(c,px,py,410);fly.step(c,e,.016f);w3=world(c);
+        assert(fabsf(w3.x-w2.x-20)<.05f&&fabsf(w3.y-w2.y)<.05f);
+    }
+    puts("PASS: follow off keeps the camera in place for kilometres, back on without a jump");
 
     assert(padAllowed(true,false,false)&&padAllowed(false,true,false));
     assert(!padAllowed(false,true,true)&&!padAllowed(false,false,false));
@@ -249,7 +277,7 @@ int main(){
     }
     {   // B or A still held as the map closes belongs to the map; the next press counts.
         DroneChord m;m.absorb();
-        assert(!m.edge(false,false,true,true));assert(!m.edge(false,false,false,true));assert(m.edge(false,false,true,true)==-1);
+        assert(!m.edge(false,false,true,true));assert(!m.edge(false,false,false,true));assert(m.edge(true,true,false,true)==-1);
         lastTick=0;assert(!scriptStalled(5000));lastTick=1000;assert(!scriptStalled(1300)&&scriptStalled(1500));lastTick=0;
     }
     puts("PASS: shot survives the map, lost focus and a stalled script, controller ignored only when minimised");
@@ -262,13 +290,15 @@ int main(){
         DroneSample p{};p.stamp=GetTickCount64();p.menu=true;p.active=active;p.locked=locked;p.car=p.air=true;
         sendSample(p);seen[0]=0;droneHud(nullptr,&hud);return seen;
     };
-    assert(!strcmp(shown(true,true),"CAMERA LOCKED|A|+|DOWN|UNLOCK|B|+|DOWN|EXIT|"));
-    assert(!strcmp(shown(true,false),"FREECAM|A|+|DOWN|LOCK|B|+|DOWN|EXIT|"));
+    assert(!strcmp(shown(true,true),"CAMERA LOCKED|A|+|DOWN|UNLOCK|B|+|DOWN|FOLLOW OFF|R3|+|DOWN|EXIT|"));
+    assert(!strcmp(shown(true,false),"FREECAM|A|+|DOWN|LOCK|R3|+|DOWN|EXIT|"));
+    {DroneSample p{};p.stamp=GetTickCount64();p.menu=p.active=p.locked=p.fixed=true;sendSample(p);seen[0]=0;droneHud(nullptr,&hud);
+     assert(!strcmp(seen,"CAMERA FIXED|A|+|DOWN|UNLOCK|B|+|DOWN|FOLLOW ON|R3|+|DOWN|EXIT|"));}
     assert(!strcmp(shown(false,false),"R3|FREECAM|"));
     startButton=XINPUT_GAMEPAD_X;assert(!strcmp(shown(false,false),"X|FREECAM|"));
     startButton=XINPUT_GAMEPAD_Y;assert(!strcmp(shown(false,false),"Y|FREECAM|"));
     startButton=XINPUT_GAMEPAD_RIGHT_THUMB;
     assert(edge>2490&&low>1220&&low<1240);
-    puts("PASS: separate lock and exit prompts at lower right");
+    puts("PASS: separate lock, follow and exit prompts at lower right");
     puts("PASS: bumper yaw, lock controls, level turns, climb, drift, unlock, takeover, aircraft exclusion");
 }
