@@ -33,6 +33,7 @@
 #include <cstdarg>
 #include <cstdlib>
 #include <atomic>
+#include <initializer_list>
 
 // Optional hook for another mod that opens a shower view. Unused unless a mod calls it.
 // The publisher owns all camera state; the script only publishes a session timestamp.
@@ -156,7 +157,12 @@ const char kDefaultIni[] =
     "[Prompts]\n"
     "; percent of the screen: right edge and lowest row of the Follow Drone prompts.\n"
     "; Read again each time D-pad Down is pressed, so it can be tuned while playing\n"
-    "RightPercent = 97.5\nBottomPercent = 83.5\n";
+    "RightPercent = 97.5\nBottomPercent = 83.5\n"
+    "[Controller]\n"
+    "; button that starts Follow Drone while D-pad Down is held: R3, X or Y.\n"
+    "; X is also a camera button of the game there. With R3 or Y the game keeps it.\n"
+    "; Read again each time D-pad Down is pressed\n"
+    "StartButton = R3\n";
 
 void loadIni() {
     wchar_t path[MAX_PATH];
@@ -350,6 +356,7 @@ template <class F> F fromUser32(const char* name) {
 // Only the game's XInput consumer sees neutral axes. Camera input continues
 // to use our own XInput import. Expire the request if camera updates stop.
 std::atomic<ULONGLONG> padUntil{0};
+std::atomic<ULONGLONG> framingUntil{0};    // Follow Drone is unlocked: the sticks are the camera's
 std::atomic<bool> manualPad{false};
 std::atomic<ULONGLONG> exitChordUntil{0};   // Follow Drone is flying: Down + B is its exit
 using ReadPad=DWORD (WINAPI*)(DWORD,XINPUT_STATE*);
@@ -371,7 +378,8 @@ DWORD WINAPI readGamePad(DWORD slot,XINPUT_STATE* state){
     if(status==ERROR_SUCCESS && state && slot<4){
         static std::atomic<DWORD> generation[4]{};
         static std::atomic<bool> prior[4]{};
-        const bool capture=GetTickCount64()<padUntil.load();
+        const auto tick=GetTickCount64();
+        const bool capture=tick<padUntil.load()||tick<framingUntil.load();
         if(prior[slot].exchange(capture)!=capture)++generation[slot];
         state->dwPacketNumber+=generation[slot].load();
         cameraControls(state->Gamepad,capture);
@@ -1135,7 +1143,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void*) {
         g_log = _wfopen(logPath, L"w");
         loadIni();
         QueryPerformanceFrequency(&g_freq);
-        logf("DroneLock 1.0.0 for VISE loaded, waiting for the title");
+        logf("DroneLock 1.0.1 for VISE loaded, waiting for the title");
         if (HANDLE t = CreateThread(nullptr, 0, waitForTitle, nullptr, 0, nullptr)) CloseHandle(t);
         installGamePad();
         if (g_mouseLook) hookMouse();
@@ -1152,10 +1160,10 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void*) {
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     if (!vise_host_compatible(host)) return VISE_ERR_ABI_MISMATCH;
     if (!info) return VISE_ERR_INVALID_ARG;
-    *info = {sizeof(*info), VISE_ABI_MAJOR, VISE_ABI_MINOR, viseshim::view("DroneLock"), viseshim::view("1.0.0"), viseshim::view("timmyty")};
+    *info = {sizeof(*info), VISE_ABI_MAJOR, VISE_ABI_MINOR, viseshim::view("DroneLock"), viseshim::view("1.0.1"), viseshim::view("timmyty")};
     viseshim::host = host; viseshim::hostReady = true;
     bool hasHud=host->register_hud && host->unregister_hud && host->register_hud(host->ctx,droneHud,nullptr,&droneHudId)==VISE_OK;
-    viseshim::log(hasHud?"DroneLock 1.0.0 ready with HUD":"DroneLock 1.0.0 ready without HUD");
+    viseshim::log(hasHud?"DroneLock 1.0.1 ready with HUD":"DroneLock 1.0.1 ready without HUD");
     return VISE_OK;
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {

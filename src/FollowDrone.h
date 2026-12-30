@@ -42,6 +42,8 @@ bool peek(uintptr_t at,void* out,size_t bytes){
 }
 // Prompt anchor as a share of the screen: right edge and centre of the bottom row.
 std::atomic<float> promptRight{.975f},promptBottom{.835f};
+// The button that starts the drone while D-pad Down is held.
+std::atomic<WORD> startButton{XINPUT_GAMEPAD_RIGHT_THUMB};
 void loadPromptPlace(){
     wchar_t path[MAX_PATH],w[64];
     swprintf(path,MAX_PATH,L"%lsDroneLock.ini",g_dir);
@@ -51,6 +53,8 @@ void loadPromptPlace(){
         if(std::isfinite(v)&&v>=low&&v<=99.f)out.store(v/100.f);
     };
     read(L"RightPercent",promptRight,35.f);read(L"BottomPercent",promptBottom,12.f);
+    GetPrivateProfileStringW(L"Controller",L"StartButton",L"R3",w,64,path);
+    startButton.store(!_wcsicmp(w,L"X")?XINPUT_GAMEPAD_X:!_wcsicmp(w,L"Y")?XINPUT_GAMEPAD_Y:XINPUT_GAMEPAD_RIGHT_THUMB);
 }
 // World axes and position of the aircraft. Offsets and the handle lookup are the
 // 1.0.2.1 ones VIper uses: rows at +40/+50/+60, position +70 with 32 m cells.
@@ -147,6 +151,16 @@ template<typename... Args> bool flagDrone(uint64_t hash,Args... args){
     auto r=invokeDrone(hash,args...);return r&&(r[0]&255)!=0;
 }
 void disableAction(unsigned id){invokeDrone(0xF863094301664992ull,0,id,1);}
+// While D-pad Down is held the start button is the camera's, not the game's.
+void reserveStartButton(WORD button,bool flying){
+    if(button==XINPUT_GAMEPAD_X||flying)
+        for(unsigned id:{actionId("input_jump"),actionId("input_next_camera"),
+                         actionId("input_cinematic_cam"),actionId("input_cinematic_cam_hold")})disableAction(id);
+    if(button==XINPUT_GAMEPAD_Y)
+        for(unsigned id:{actionId("input_enter"),actionId("input_veh_exit")})disableAction(id);
+    if(button==XINPUT_GAMEPAD_RIGHT_THUMB)
+        for(unsigned id:{actionId("input_look_behind"),actionId("input_veh_look_behind")})disableAction(id);
+}
 void reserveFlightControls(){
     static constexpr unsigned ids[]={
 #define AX(n) actionId("input_" #n)
@@ -159,7 +173,12 @@ void reserveFlightControls(){
         AX(veh_fly_yaw_left),AX(veh_fly_yaw_right),AX(veh_fly_pitch_ud),AX(veh_fly_roll_lr),
         AX(veh_fly_throttle_up),AX(veh_fly_throttle_down),AX(veh_fly_attack),AX(veh_attack2),
         AX(veh_car_attack2),AX(veh_car_handbrake),AX(veh_car_select_next_weapon),
-        AX(veh_select_next_weapon),AX(veh_boat_attack),AX(veh_boat_aim)
+        AX(veh_select_next_weapon),AX(veh_boat_attack),AX(veh_boat_aim),
+        // Opening the parachute stays possible, everything else about it waits.
+        AX(parachute_turn_lr),AX(parachute_turn_left_only),AX(parachute_turn_right_only),
+        AX(parachute_pitch_ud),AX(parachute_pitch_up_only),AX(parachute_pitch_down_only),
+        AX(parachute_brake_left),AX(parachute_brake_right),AX(parachute_precision_landing),
+        AX(parachute_detach),AX(parachute_smoke)
 #undef AX
     };
     for(unsigned id:ids)disableAction(id);
@@ -271,6 +290,7 @@ struct FlightSession {
     void finish(){
         releaseDrive();autoOn=false;autoOffAt=0;
         flying=locked=manual=neutral=false;
+        framingUntil.store(0);
         logf("Follow Drone exit");
     }
     void drive(DroneSample& v){
@@ -332,7 +352,8 @@ void droneTick(){
     AcquireSRWLockExclusive(&manualLock);manualState=pad;ReleaseSRWLockExclusive(&manualLock);
     if(manualPad.load() && now<padUntil.load())reserveFlightControls();
     bool menu=btn(XINPUT_GAMEPAD_DPAD_DOWN)||(focus&&down(VK_DOWN));
-    bool x=btn(XINPUT_GAMEPAD_X)||(focus&&(down('X')||down(VK_SPACE)));
+    const WORD start=startButton.load();
+    bool x=btn(start)||(focus&&(down('X')||down(VK_SPACE)));
     bool lockButton=btn(XINPUT_GAMEPAD_A)||(focus&&down('A'));
     static bool escape=false;
     const bool resumed=scriptStalled(now);lastTick.store(now);
@@ -369,9 +390,11 @@ void droneTick(){
     v.menu=!cancel&&menu&&now-menuAt>=160;
     bool cinema=clarity.active&&!v.active&&!menu&&!cancel&&flagDrone(0xCE552407408387F8ull);
     clarity.step(menu&&!cancel,!cancel&&(menu||v.active||cinema),now);
-    if(!cancel&&menu){disableAction(actionId("input_jump"));disableAction(actionId("input_next_camera"));}
+    if(!cancel&&menu)reserveStartButton(start,session.flying);
     // Down + B leaves the drone, so the game must not also act on that B.
-    if(!cancel&&(v.active||now<settle)&&(menu||btn(XINPUT_GAMEPAD_B)))disableAction(actionId("input_veh_cin_cam"));
+    if(!cancel&&(v.active||now<settle)&&(menu||btn(XINPUT_GAMEPAD_B))){
+        disableAction(actionId("input_veh_cin_cam"));disableAction(actionId("input_parachute_detach"));
+    }
     if(v.active){
         uint64_t owner=a,hi=b;
         if(v.car){
@@ -389,6 +412,7 @@ void droneTick(){
         if(forward)memcpy(&dir,forward,12);
         v.headingValid=finite3(dir)&&hypotf(dir.x,dir.y)>.05f;
         if(v.headingValid)v.heading=atan2f(dir.y,dir.x);
+        framingUntil.store(v.locked?0:now+400);
         if(!v.locked)reserveFlightControls();
         if(menu&&lockButton){
             disableAction(actionId("input_sprint"));disableAction(actionId("input_veh_handbrake"));
@@ -645,7 +669,12 @@ void VISE_CALL droneHud(void*,const vise_draw_api_v1* d){
         }
         d->draw_text(d->ctx,words,cy-10*s,viseshim::view(text),1.12f*s,1,1,1,1,VISE_TEXT_ALIGN_RIGHT);
     };
-    if(!v.active){row(y,"FREECAM","X",.94f,.96f,1);return;}
+    if(!v.active){
+        const WORD b=startButton.load();
+        if(b==XINPUT_GAMEPAD_Y)row(y,"FREECAM","Y",.97f,.82f,.30f);
+        else row(y,"FREECAM",b==XINPUT_GAMEPAD_RIGHT_THUMB?"R3":"X",.94f,.96f,1);
+        return;
+    }
     const char* state=v.locked?(v.air||!v.car?"CAMERA LOCKED":v.driving?"LOCKED, AUTO DRIVE":"LOCKED, MANUAL"):
         warn?"AUTO DRIVE OFF":v.driving?"AUTO DRIVE":"FREECAM";
     d->draw_text(d->ctx,x-8*s,y-92*s,viseshim::view(state),1.0f*s,1,warn?.78f:1.f,warn?.35f:1.f,1,VISE_TEXT_ALIGN_RIGHT);

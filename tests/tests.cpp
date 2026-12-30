@@ -1,7 +1,8 @@
 #include "../src/DroneLock.cpp"
 #include <cassert>
 static uint64_t current,args[8],result[4];static unsigned argcalls,requests,clears,cinemaChanges;
-static bool allowed,driving;
+static bool allowed,driving;static unsigned off[128];static int offs;
+static bool isOff(const char* n){for(int i=0;i<offs;i++)if(off[i]==actionId(n))return true;return false;}
 void initHash(uint64_t h){current=h;argcalls=0;}
 void pushArg(uint64_t a){assert(argcalls<8);args[argcalls++]=a;}
 uint64_t* respond(){
@@ -10,6 +11,7 @@ uint64_t* respond(){
     case 0xBD224F14ACBC17C1ull:result[0]=driving;break;
     case 0xEC17F3A2877D9F8Full:result[0]=allowed;break;
     case 0x5ACC207E04945AEFull:result[0]=0x41000000;break;
+    case 0xF863094301664992ull:assert(args[0]==0&&args[2]==1&&offs<128);off[offs++]=unsigned(args[1]);break;
     case 0x6BE770A989A03770ull:requests++;break;
     case 0xCC6B9B7C4603EBF7ull:clears++;break;
     case 0xD505EC79F6B13A40ull:cinemaChanges++;break;
@@ -53,6 +55,15 @@ int main(){
     FlightSession prior{};prior.drive(sample);prior.finish();assert(clears==1&&requests==1&&cinemaChanges==2);
     puts("PASS: vehicle request, eligibility, cleanup, pre-existing Auto Drive");
     assert(actionId("input_jump")==0xd9d0e1c0u);
+    assert(actionId("input_parachute_turn_lr")==0x8ec920bfu&&actionId("input_cinematic_cam")==0x620a6c5eu);
+    offs=0;reserveFlightControls();
+    assert(isOff("input_parachute_turn_lr")&&isOff("input_parachute_pitch_ud")&&isOff("input_parachute_brake_left")&&isOff("input_parachute_detach")&&isOff("input_move_lr"));
+    assert(!isOff("input_parachute_deploy"));
+    puts("PASS: parachute stays on course while framing, can still be opened");
+    offs=0;reserveStartButton(XINPUT_GAMEPAD_X,false);assert(isOff("input_cinematic_cam")&&isOff("input_cinematic_cam_hold"));
+    offs=0;reserveStartButton(XINPUT_GAMEPAD_RIGHT_THUMB,false);assert(!isOff("input_cinematic_cam")&&!isOff("input_jump")&&isOff("input_look_behind"));
+    offs=0;reserveStartButton(XINPUT_GAMEPAD_RIGHT_THUMB,true);assert(isOff("input_cinematic_cam"));
+    puts("PASS: start button X, Y or R3, Cinematic Camera kept or hidden to match");
     DroneChord chord;
     assert(!chord.edge(false,true,false,false));
     assert(!chord.edge(true,true,false,false));
@@ -253,7 +264,10 @@ int main(){
     };
     assert(!strcmp(shown(true,true),"CAMERA LOCKED|A|+|DOWN|UNLOCK|B|+|DOWN|EXIT|"));
     assert(!strcmp(shown(true,false),"FREECAM|A|+|DOWN|LOCK|B|+|DOWN|EXIT|"));
-    assert(!strcmp(shown(false,false),"X|FREECAM|"));
+    assert(!strcmp(shown(false,false),"R3|FREECAM|"));
+    startButton=XINPUT_GAMEPAD_X;assert(!strcmp(shown(false,false),"X|FREECAM|"));
+    startButton=XINPUT_GAMEPAD_Y;assert(!strcmp(shown(false,false),"Y|FREECAM|"));
+    startButton=XINPUT_GAMEPAD_RIGHT_THUMB;
     assert(edge>2490&&low>1220&&low<1240);
     puts("PASS: separate lock and exit prompts at lower right");
     puts("PASS: bumper yaw, lock controls, level turns, climb, drift, unlock, takeover, aircraft exclusion");

@@ -1,4 +1,4 @@
-# DroneLock 1.0.0
+# DroneLock 1.0.1
 ## Freecam, Follow Drone, Camera Lock
 
 A camera mod for single-player GTA VI. Fly a free camera, let it travel with you like a drone, then lock the shot and keep playing while the camera holds its place beside you, your car or your aircraft.
@@ -15,7 +15,7 @@ Restart the game after changing settings, and avoid hot reload.
 
 ### Follow Drone (controller)
 
-Hold **D-pad Down** and press **X** to start. The camera moves with you and keeps your framing while time runs on.
+Hold **D-pad Down** and press **R3** to start. The camera moves with you and keeps your framing while time runs on.
 
 | Control | Action |
 | --- | --- |
@@ -28,7 +28,9 @@ Hold **D-pad Down** and press **X** to start. The camera moves with you and keep
 | D-pad Down + B | Exit at any time |
 | B | Exit while unlocked |
 
-On the keyboard, use Down Arrow with X, A or B. I J K L aims, the numpad moves, and Escape exits.
+On the keyboard, use Down Arrow with X, A or B (X starts). I J K L aims, the numpad moves, and Escape exits.
+
+While you frame the shot, the sticks and triggers only move the camera, also under a parachute. To start with X or Y instead of R3, set `StartButton` under `[Controller]` in `plugins/DroneLock.ini`. With X, the game's own camera choice on D-pad Down is hidden.
 
 ### Camera Lock
 
@@ -73,6 +75,11 @@ All keys, speeds, mouse sensitivity, smoothing and the place of the on-screen pr
 On Windows, run `build.cmd` in an x64 Native Tools prompt of Visual Studio (MSVC, Windows SDK, MASM). On Linux, run `ZIG=/path/to/zig ./build.sh`. The release was built with Zig. Both also build the offline tests.
 
 `src/DroneLock.cpp` holds the freecam and the camera hook, `src/FollowDrone.h` the Follow Drone, camera lock and prompts. Another mod can ask a locked camera to make way for its own sight by setting the process variable `VI_AIM_VIEW` to the tick count until which it is valid.
+
+### Changes
+
+- **1.0.1:** Follow Drone starts with D-pad Down + R3 instead of X, so the game's own camera choices on D-pad Down stay available. Under a parachute the sticks no longer steer while you frame the shot, and B no longer cuts it loose. New setting `StartButton`.
+- **1.0.0:** first public release.
 
 ### Credits and license
 
