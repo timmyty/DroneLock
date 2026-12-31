@@ -1,8 +1,8 @@
-# DroneLock 1.1.0 | Freecam, Follow Drone, Camera Lock
+# DroneLock 1.2.0 | Freecam, Follow Drone, Camera Lock
 
 ## Short (viper-mods.com, under 386 characters)
 
-Fly a free camera, let it follow you like a drone, lock the shot and keep playing. Or leave it in place and walk into your own shot. On foot, in cars, helicopters and planes. D-pad Down + R3 starts and exits, Down + A locks, Down + B turns follow on or off. F3 is a full freecam, F2 stops time. Requires VISE, VODKA 1.0.2.1, single-player. Ko-fi: https://ko-fi.com/noxxon
+Fly a free camera, let it follow you like a drone, lock the shot and keep playing. Or leave it in place and walk into the shot. On foot, in cars and aircraft. D-pad Down + R3 starts and exits, Down + A locks, Down + B turns follow on or off. F3 is a full freecam for controller or WASD and mouse. Requires VISE, VODKA or Tequila, 1.0.2.1, single-player. Ko-fi: https://ko-fi.com/noxxon
 
 ## Description
 
@@ -14,24 +14,33 @@ Camera Lock: on foot and in cars the camera follows your heading and stays level
 
 Follow off: with the camera locked, D-pad Down + B leaves it standing where it is, so you can walk, drive or fly around it or towards it. Press it again and the camera follows you from there.
 
-Freecam: F3 turns it on or off and F2 stops or resumes time. Mouse, numpad and controller all work, with roll, zoom and smooth drone-style movement.
+Freecam: F3 turns it on or off and F2 stops or resumes time. Controller, WASD and mouse, or the numpad all work, with roll, zoom and smooth drone-style movement.
 
-All keys, speeds and prompt positions can be changed in plugins/DroneLock.ini.
+All keys, speeds and prompt positions can be changed in plugins/DroneLock.ini, also while you play. Each action takes up to four keys, and DroneLock.log lists any key name it did not understand.
 
-Requires VISE (tested with 1.2.1 and 1.2.2), single-player GTA VI Xbox Series build 1.0.2.1 under VODKA, and Windows x64. ViceHook is not required.
+Requires VISE (tested with 1.2.1 and 1.2.2), single-player GTA VI Xbox Series build 1.0.2.1 under VODKA or Tequila, and Windows x64. ViceHook is not required.
 
 ## Installation
 
 1. Close the game.
 2. Remove other freecam plugins that are always on.
-3. Extract the ZIP into the folder that contains vodka.exe. The plugin must end up at plugins/DroneLock.asi.
+3. Extract the ZIP into the folder that contains vodka.exe or tequila.exe. The plugin must end up at plugins/DroneLock.asi.
 4. Start the game normally. The settings file plugins/DroneLock.ini is created the first time.
 
-Restart the game after changing settings, and avoid hot reload.
+On Tequila, F3 is also the key for Neural Rendering. Change one of the two: in Tequila under F10, Controls, or Toggle in DroneLock.ini.
 
 To uninstall: close the game and delete DroneLock.asi and DroneLock.ini from the plugins folder.
 
 ## Changelog
+
+1.2.0
+- Freecam: move with W A S D, E and Q for up and down, Shift fast, Ctrl slow, mouse wheel for speed, R and F zoom. The numpad still works.
+- Freecam: controller support for pads that Windows does not treat as Xbox pads. L3 is fast, D-pad Left and Right zoom, D-pad Up resets.
+- Changed keys now take effect. DroneLock.ini is read again while you play, more key names are understood, and the log reports any it does not know.
+- Works on Tequila.
+
+1.1.1
+- With more than one controller connected, the drone follows the one you are using.
 
 1.1.0
 - D-pad Down + B turns follow off, so a locked camera stays where it is while you move. Press it again to follow.

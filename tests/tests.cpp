@@ -47,7 +47,7 @@ int main(){
     auto restored=raw;cameraControls(restored,false);assert(!memcmp(&raw,&restored,sizeof(raw)));
     puts("PASS: camera reads sticks, aircraft receives neutral axes, exit restores inputs");
     {
-        PadPicker pk;bool on[4]{true,true,false,false};XINPUT_GAMEPAD p[4]{};
+        PadPicker pk;bool on[kPads]{true,true};XINPUT_GAMEPAD p[kPads]{};
         p[0].sThumbLX=3000;                                   // idle pad with a little drift
         assert(pk.pick(on,p)==0);
         p[1].wButtons=XINPUT_GAMEPAD_DPAD_DOWN;assert(pk.pick(on,p)==1);
@@ -55,6 +55,46 @@ int main(){
         p[1].wButtons=XINPUT_GAMEPAD_A;p[0].wButtons=XINPUT_GAMEPAD_B;assert(pk.pick(on,p)==1);
         p[1].wButtons=0;assert(pk.pick(on,p)==0);
         p[0]={};on[0]=false;assert(pk.pick(on,p)==1);on[1]=false;assert(pk.pick(on,p)==-1);
+    }
+    {
+        const SHORT a[6]={1000,-32768,-5,200,32767,16384};auto q=fromSdl(a,1u<<12|1u<<0|1u<<8);
+        assert(q.sThumbLX==1000&&q.sThumbLY==32767&&q.sThumbRY==-200&&q.bLeftTrigger==255&&q.bRightTrigger==128);
+        assert(q.wButtons==(XINPUT_GAMEPAD_DPAD_DOWN|XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_RIGHT_THUMB));
+        XINPUT_GAMEPAD f{};f.wButtons=XINPUT_GAMEPAD_LEFT_THUMB|XINPUT_GAMEPAD_DPAD_DOWN;f.sThumbLX=9;
+        cameraControls(f,true,true);assert(f.wButtons==XINPUT_GAMEPAD_DPAD_DOWN&&!f.sThumbLX);
+        puts("PASS: SDL pad mapping and freecam buttons kept from the game");
+    }
+    {
+        for(auto n:{"Numpad8","num 8","NUM8","VK_NUMPAD8","0x68"})assert(parseKey(n)==VK_NUMPAD8);
+        assert(parseKey("f5")==VK_F5&&parseKey("F")=='F'&&parseKey("LShift")==VK_LSHIFT&&parseKey("Mouse1")==VK_LBUTTON);
+        assert(parseKey("Num+")==VK_ADD&&parseKey("/")==VK_OEM_2&&!parseKey("Foo")&&!parseKey("F25")&&!parseKey("0x1FF"));
+        Bind b;char bad[64];
+        assert(parseBind(" w , Numpad8 ; forward",b,bad,64)&&b.has('W')&&b.has(VK_NUMPAD8)&&!b.vk[2]);
+        assert(!parseBind("W, Foo",b,bad,64)&&!strcmp(bad,"Foo"));
+        assert(parseBind("None",b,bad,64)&&!b.any());assert(!parseBind("",b,bad,64));
+        for(auto& a:kActions)assert(parseBind(a.standard,b,bad,64)&&b.any()&&parseBind(a.before,b,bad,64));
+        puts("PASS: key names, several keys, notes, None, unknown names");
+        wchar_t was[MAX_PATH];wcscpy(was,g_dir);
+        wchar_t d[MAX_PATH]=L"C:\\x\\plugins\\.vise-hot\\";leaveCopyFolder(d);assert(!wcscmp(d,L"C:\\x\\plugins\\"));
+        leaveCopyFolder(d);assert(!wcscmp(d,L"C:\\x\\plugins\\"));
+        GetTempPathW(MAX_PATH,g_dir);wcscat(g_dir,L"dl-ini-test\\");CreateDirectoryW(g_dir,nullptr);
+        wchar_t p[MAX_PATH],k[MAX_PATH];swprintf(p,MAX_PATH,L"%lsDroneLock.ini",g_dir);swprintf(k,MAX_PATH,L"%ls.before-1.2.0",p);
+        DeleteFileW(k);
+        auto put=[&](const char* t){FILE* f=_wfopen(p,L"wb");fputs(t,f);fclose(f);};
+        put("[Keys]\nToggle = F5\nForward = Num8\nBack = K ; mine\nUp = Wrong\n[Tuning]\nSpeed = 12\n");
+        loadIni();
+        assert(g_keys.toggle.has(VK_F5)&&!g_keys.toggle.has(VK_F3));
+        assert(g_keys.fwd.has('W')&&g_keys.fwd.has(VK_NUMPAD8));                     // unchanged line gets the pair
+        assert(g_keys.back.has('K')&&!g_keys.back.has('S'));                         // own change is kept
+        assert(g_keys.up.has('E')&&g_speed==12.f&&g_keys.left.has('A'));
+        assert(GetFileAttributesW(k)!=INVALID_FILE_ATTRIBUTES);
+        put("[Keys]\nLayout = 2\nForward = Num8\nBack = None\n");loadIni();       // from now on taken literally
+        assert(!g_keys.fwd.has('W')&&g_keys.fwd.has(VK_NUMPAD8)&&!g_keys.back.any()&&g_keys.toggle.has(VK_F3));
+        DeleteFileW(p);loadIni();
+        for(auto& a:kActions){Bind w;assert(parseBind(a.standard,w,bad,64)&&!memcmp(&(g_keys.*a.bind),&w,sizeof w));}
+        g_speed=8;wcscpy(g_dir,was);
+        puts("PASS: DroneLock.ini upgrade, own keys, fresh file");
+        wheelNow=2;assert(notches(g_keys.speedUp)==2&&!notches(g_keys.speedDown));wheelNow=-1;assert(notches(g_keys.speedDown)==1);wheelNow=0;
     }
     puts("PASS: two controllers, the one in use is followed");
     vhInit=initHash;vhPush=pushArg;vhCall=respond;

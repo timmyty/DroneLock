@@ -5,13 +5,13 @@ A camera mod for single-player GTA VI. Fly a free camera, let it travel with you
 
 ### Install
 
-Needs Windows x64, VODKA with game build 1.0.2.1, and VISE (tested with 1.2.1 and 1.2.2). ViceHook is not required.
+Needs Windows x64, VODKA or Tequila with game build 1.0.2.1, and VISE (tested with 1.2.1 and 1.2.2). ViceHook is not required.
 
 1. Close the game. Remove other freecam plugins that are always on, including an older `Freecam.asi` from this mod's test builds.
-2. Extract the release ZIP into the folder that contains `vodka.exe`. The plugin belongs in `plugins/DroneLock.asi`.
+2. Extract the release ZIP into the folder that contains `vodka.exe` or `tequila.exe`. The plugin belongs in `plugins/DroneLock.asi`.
 3. Start the game normally. `plugins/DroneLock.ini` is created the first time.
 
-Restart the game after changing settings, and avoid hot reload.
+On Tequila, F3 is also the key for Neural Rendering. Change one of the two: in Tequila under F10, Controls, or `Toggle` in `DroneLock.ini`.
 
 ### Follow Drone (controller)
 
@@ -28,7 +28,7 @@ Hold **D-pad Down** and press **R3** to start. The camera moves with you and kee
 | **D-pad Down + B** | **While locked: turn follow off or on** |
 | D-pad Down + R3 | Exit at any time |
 
-On the keyboard, use Down Arrow with X (start and exit), A or B. I J K L aims, the numpad moves, and Escape exits.
+On the keyboard, use Down Arrow with X (start and exit), A or B. I J K L aims, the Freecam keys move, and Escape exits.
 
 While you frame the shot, the sticks and triggers only move the camera, also under a parachute. To start with X or Y instead of R3, set `StartButton` under `[Controller]` in `plugins/DroneLock.ini`. With X, the game's own camera choice on D-pad Down is hidden.
 
@@ -48,24 +48,32 @@ Frame the shot, lock it with D-pad Down + A, then press **D-pad Down + B**. The 
 
 The sticks keep steering relative to the game's own hidden camera behind you. Far away from the camera the game may show the surroundings in less detail.
 
-### Freecam (keyboard and mouse)
+### Freecam
 
-**F3** turns it on or off, **F2** stops or resumes time. The mouse looks around. A controller works too, with the Follow Drone sticks and triggers.
+**F3** turns it on or off, **F2** stops or resumes time. While it is on, the keys and sticks below only move the camera, not your character.
 
-| Key | Action |
-| --- | --- |
-| Num 8 / 5 / 4 / 6 | Forward / back / left / right |
-| Num 9 / 7 | Up / down |
-| Num 0 / Num . | Fast / slow while held |
-| Num + / - | Change the speed |
-| Num 1 / 3 | Roll |
-| Num * / Num / | Zoom in / out |
-| Num 2 | Reset roll and zoom |
-| / | Hold the camera angle |
+| Action | Keyboard and mouse | Numpad | Controller |
+| --- | --- | --- | --- |
+| Move | W A S D | 8 4 5 6 | Left stick |
+| Look | Mouse | | Right stick, LB / RB |
+| Up / down | E / Q | 9 / 7 | RT / LT |
+| Fast | Shift (held) | 0 | L3, until you let go of the stick |
+| Slow | Ctrl (held) | . | Tilt the stick less |
+| Change the speed | Mouse wheel | + / - | |
+| Zoom in / out | R / F | * / / | D-pad Right / Left |
+| Roll | Z / C | 1 / 3 | |
+| Reset roll and zoom | X | 2 | D-pad Up |
+| Hold the camera angle | / | | |
+
+Xbox controllers work directly. Other controllers, such as PlayStation ones, are read through the runner. The numpad needs Num Lock on.
 
 ### Settings
 
-All keys, speeds, mouse sensitivity, smoothing and the place of the on-screen prompts are in `plugins/DroneLock.ini`, with a comment for each. `PauseTime = 0` lets time run when Freecam starts.
+All keys, speeds, mouse sensitivity, smoothing and the place of the on-screen prompts are in `plugins/DroneLock.ini`, with a comment for each. Save the file while playing and the change works within a second. `PauseTime = 0` lets time run when Freecam starts.
+
+Each action takes up to four keys, for example `Forward = W, Up, Mouse4`. `None` leaves it without a key.
+
+If a key does not do what you set, open `plugins/DroneLock.log`. It shows which file was read, the keys in use, and any name it did not understand.
 
 ### Good to know
 
@@ -84,6 +92,7 @@ On Windows, run `build.cmd` in an x64 Native Tools prompt of Visual Studio (MSVC
 
 ### Changes
 
+- **1.2.0:** Freecam works with WASD, E and Q, Shift, Ctrl and the mouse wheel as well as the numpad, and with more controllers. Up to four keys per action. Changes to `DroneLock.ini` work while you play, unknown key names are reported in the log, and all F-keys can be used. Settings are now found when VISE runs plugins from its `.vise-hot` folder. Tequila support.
 - **1.1.1:** With more than one controller connected, the drone follows the one you are using.
 - **1.1.0:** D-pad Down + B turns follow off, so a locked camera stays where it is while you move. D-pad Down + R3 exits, and B no longer does. The prompts on the right show all of it.
 - **1.0.1:** Follow Drone starts with D-pad Down + R3 instead of X, so the game's own camera choices on D-pad Down stay available. Under a parachute the sticks no longer steer while you frame the shot, and B no longer cuts it loose. New setting `StartButton`.

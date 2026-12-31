@@ -84,14 +84,14 @@ bool codeAt(uintptr_t at,const BYTE* want,size_t n){
     BYTE code[32];return n<=sizeof code&&peek(at,code,n)&&!memcmp(code,want,n);
 }
 uintptr_t craftFromHandle(uint64_t low,uint64_t high){
-    static auto base=(uintptr_t)GetModuleHandleW(kModule);
+    static auto base=titleBase();
     static const BYTE body[]={0xba,0x14,0x96,0x38,0xb1,0x48,0x89,0xf1,0xff,0x50,0x08,0x84,0xc0};
     if(!base||!low||!codeAt(base+0x350185,body,sizeof body))return 0;
     alignas(16) uint64_t handle[2]={low,high};
     return ((uintptr_t(*)(const uint64_t*))(base+0x350170))(handle);
 }
 uintptr_t craftFromPlayer(){
-    static auto base=(uintptr_t)GetModuleHandleW(kModule);
+    static auto base=titleBase();
     static const BYTE entry[]={0x48,0x83,0xEC,0x28,0xE8,0x27,0x00,0x00,0x00,0x48,0x85,0xC0};
     uintptr_t ped=0;unsigned id=0;
     if(!base||!codeAt(base+0x4DD7510,entry,sizeof entry))return 0;
@@ -191,7 +191,7 @@ struct Effects {
     unsigned ids[32]{};unsigned count=0;
     bool has(unsigned id)const{for(unsigned i=0;i<count;i++)if(ids[i]==id)return true;return false;}
     bool read(){
-        static auto base=(uintptr_t)GetModuleHandleW(kModule);
+        static auto base=titleBase();
         if(!base)return false;
         {
             static const BYTE sig[]={0x56,0x48,0x83,0xec,0x20,0x89,0xce,0xe8,0x14,0x0c,0x8a,0x02,0x48,0x8d,0x15,0xdd,0x60,0x29,0x08};
@@ -330,34 +330,123 @@ bool padInUse(const XINPUT_GAMEPAD& p){
     return p.wButtons||p.bLeftTrigger>40||p.bRightTrigger>40||away(p.sThumbLX)||away(p.sThumbLY)||away(p.sThumbRX)||away(p.sThumbRY);
 }
 // Several pads can be connected. Follow the one in use and stay on it until it is idle and another is touched.
+// Slots 0-3 are XInput, 4 is a pad the runner reads through SDL, 5 is what the game itself sees.
+constexpr int kPads=6;
 struct PadPicker {
     int slot=-1;
-    int pick(const bool (&on)[4],const XINPUT_GAMEPAD (&pads)[4]){
+    int pick(const bool (&on)[kPads],const XINPUT_GAMEPAD (&pads)[kPads]){
         if(slot>=0&&(!on[slot]))slot=-1;
         if(slot>=0&&padInUse(pads[slot]))return slot;
-        for(int i=0;i<4;i++)if(on[i]&&i!=slot&&padInUse(pads[i]))return slot=i;
-        if(slot<0)for(int i=0;i<4;i++)if(on[i])return slot=i;
+        for(int i=0;i<kPads;i++)if(on[i]&&i!=slot&&padInUse(pads[i]))return slot=i;
+        if(slot<0)for(int i=0;i<kPads;i++)if(on[i])return slot=i;
         return slot;
     }
 };
+XINPUT_GAMEPAD fromSdl(const SHORT (&axes)[6],unsigned buttons){
+    XINPUT_GAMEPAD p{};
+    auto flip=[](SHORT v){return SHORT(v==-32768?32767:-v);};
+    p.sThumbLX=axes[0];p.sThumbLY=flip(axes[1]);p.sThumbRX=axes[2];p.sThumbRY=flip(axes[3]);
+    p.bLeftTrigger=BYTE(axes[4]>0?axes[4]>>7:0);p.bRightTrigger=BYTE(axes[5]>0?axes[5]>>7:0);
+    static const WORD map[15]={XINPUT_GAMEPAD_A,XINPUT_GAMEPAD_B,XINPUT_GAMEPAD_X,XINPUT_GAMEPAD_Y,XINPUT_GAMEPAD_BACK,0,
+        XINPUT_GAMEPAD_START,XINPUT_GAMEPAD_LEFT_THUMB,XINPUT_GAMEPAD_RIGHT_THUMB,XINPUT_GAMEPAD_LEFT_SHOULDER,
+        XINPUT_GAMEPAD_RIGHT_SHOULDER,XINPUT_GAMEPAD_DPAD_UP,XINPUT_GAMEPAD_DPAD_DOWN,XINPUT_GAMEPAD_DPAD_LEFT,XINPUT_GAMEPAD_DPAD_RIGHT};
+    for(int i=0;i<15;i++)if(buttons>>i&1)p.wButtons|=map[i];
+    return p;
+}
+// PlayStation and other pads never show up in XInput. When the runner has them open in SDL 3,
+// read them there. Nothing is opened or changed.
+struct SdlPad {
+    using WasInit=unsigned(*)(unsigned);using List=unsigned*(*)(int*);using Free=void(*)(void*);
+    using FromId=void*(*)(unsigned);using Axis=SHORT(*)(void*,int);using Button=bool(*)(void*,int);
+    WasInit wasInit=nullptr;List list=nullptr;Free release=nullptr;FromId fromId=nullptr;Axis axisOf=nullptr;Button button=nullptr;
+    unsigned ids[8]{};int count=0;ULONGLONG next=0;bool ready=false;
+    bool read(XINPUT_GAMEPAD& out,ULONGLONG now){
+        if(now>=next){
+            next=now+1000;count=0;
+            if(!ready){
+                HMODULE m=GetModuleHandleW(L"SDL3.dll");if(!m)return false;
+                auto get=[&](auto& f,const char* n){FARPROC p=GetProcAddress(m,n);memcpy(&f,&p,sizeof f);return p!=nullptr;};
+                ready=get(wasInit,"SDL_WasInit")&&get(list,"SDL_GetGamepads")&&get(release,"SDL_free")&&
+                      get(fromId,"SDL_GetGamepadFromID")&&get(axisOf,"SDL_GetGamepadAxis")&&get(button,"SDL_GetGamepadButton");
+                if(!ready)return false;
+            }
+            if(!(wasInit(0x2000)&0x2000))return false;      // SDL_INIT_GAMEPAD
+            int n=0;if(unsigned* found=list(&n)){for(int i=0;i<n&&i<8;i++)ids[count++]=found[i];release(found);}
+        }
+        bool any=false;
+        for(int k=0;k<count;k++){
+            void* g=fromId(ids[k]);if(!g)continue;
+            SHORT a[6];unsigned b=0;
+            for(int i=0;i<6;i++)a[i]=axisOf(g,i);
+            for(int i=0;i<15;i++)if(button(g,i))b|=1u<<i;
+            auto p=fromSdl(a,b);
+            if(!any||padInUse(p))out=p;
+            any=true;
+            if(padInUse(p))break;
+        }
+        return any;
+    }
+};
+// The buttons and sticks as the game's own actions, for a pad only the runner can see.
+struct GameButton { WORD button; unsigned ids[5]; };
+const GameButton kGameButtons[]={
+    {XINPUT_GAMEPAD_DPAD_UP,{0x911CB09E,0x0DC15ADD,0x6319DB71}},{XINPUT_GAMEPAD_DPAD_DOWN,{0x4403F97F,0xB1DA5574,0x05CA7C52}},
+    {XINPUT_GAMEPAD_DPAD_LEFT,{0xAD7FCC5B,0x1AF81D9E,0xA65EBAB4}},{XINPUT_GAMEPAD_DPAD_RIGHT,{0x65F9EC5B,0x82A9B758,0xDEB34313}},
+    {XINPUT_GAMEPAD_A,{0x43DBF61F,0x37933367,0xC7B5340A,0x8FFC75D6}},{XINPUT_GAMEPAD_B,{0x308588E6,0x22A3B800,0x156F7119,0xE30CD707,0xB2F377E8}},
+    {XINPUT_GAMEPAD_X,{0xFBD7B3E6,0xA4DB0458,0x6DB8C62F,0xD9D0E1C0}},{XINPUT_GAMEPAD_Y,{0xD596CFB0,0x771D6E13,0x7C0162C0,0xCEFD9220}},
+    {XINPUT_GAMEPAD_LEFT_SHOULDER,{0xCBD5B26E,0xE624C062,0xE885EF16,0xAC4BD4F1,0x9469BE68}},
+    {XINPUT_GAMEPAD_RIGHT_SHOULDER,{0x110AD1D2,0x91E9231C,0x17BEC168,0xDE794E3E}},
+    {XINPUT_GAMEPAD_LEFT_THUMB,{0xDB096B85,0x43CDA5B0}},{XINPUT_GAMEPAD_RIGHT_THUMB,{0x9959A6F0,0x7DA48D2A}},
+};
+bool gameSeesPad(XINPUT_GAMEPAD& p){
+    if(flagDrone(0xD81D48E75A8E2B98ull,0))return false;      // keyboard and mouse in use
+    auto value=[](std::initializer_list<unsigned> ids){
+        float best=0;
+        for(unsigned id:ids)for(uint64_t fn:{0xACD84A9C13C36472ull,0x13ADF63AA47B2F63ull}){
+            auto r=invokeDrone(fn,0,id);float v=0;if(r)memcpy(&v,r,4);
+            if(std::isfinite(v)&&fabsf(v)>fabsf(best))best=fmaxf(-1.f,fminf(1.f,v));
+        }
+        return best;
+    };
+    p={};
+    p.sThumbLX=SHORT(32767*value({0x1F8EEF84,0xFB56DD5B,0x4D8FB4C1}));p.sThumbLY=SHORT(-32767*value({0x5418D8AB,0x091178D0,0xFDA83190}));
+    p.sThumbRX=SHORT(32767*value({0xA6B769E9,0x3D23549A,0xA987235F}));p.sThumbRY=SHORT(-32767*value({0x27A5EBC0,0xEB4130DF,0xD2047988}));
+    p.bLeftTrigger=BYTE(255*fmaxf(0.f,value({0xF84FA74F,0x26E9DC00,0x2B314A1E})));p.bRightTrigger=BYTE(255*fmaxf(0.f,value({0x07CE1E61,0x8CC9CD42,0x26E9CD17})));
+    for(auto& b:kGameButtons)for(unsigned id:b.ids)if(id&&flagDrone(0x6A8DA5B50C5DE432ull,0,id)){p.wButtons|=b.button;break;}
+    return true;
+}
 XINPUT_GAMEPAD flightPad(ULONGLONG now){
     static ULONGLONG retry[4]{};
     static PadPicker picker;
+    static SdlPad sdl;
     static int shown=-1;
-    bool on[4]{};XINPUT_GAMEPAD pads[4]{};
+    bool on[kPads]{};XINPUT_GAMEPAD pads[kPads]{};
     for(unsigned i=0;i<4;i++){
         if(now<retry[i])continue;
         XINPUT_STATE s{};
         if(XInputGetState(i,&s)==ERROR_SUCCESS){on[i]=true;pads[i]=s.Gamepad;}
         else retry[i]=now+2000;
     }
+    on[4]=sdl.read(pads[4],now);
+    if(!on[0]&&!on[1]&&!on[2]&&!on[3]&&!on[4])on[5]=gameSeesPad(pads[5]);
     const int k=picker.pick(on,pads);
     if(k!=shown){
         shown=k;
         if(k<0)logf("controller: none");
+        else if(k==4)logf("controller: read through SDL");
+        else if(k==5)logf("controller: read through the game's own actions");
         else logf("controller: using %d of %d%d%d%d",k+1,on[0],on[1],on[2],on[3]);
     }
     return k<0?XINPUT_GAMEPAD{}:pads[k];
+}
+// Freecam (F3): nothing the camera uses may reach the character. D-pad Down stays, it opens Follow Drone.
+void reserveFreecamControls(){
+    for(auto& b:kGameButtons)if(b.button!=XINPUT_GAMEPAD_DPAD_DOWN)for(unsigned id:b.ids)if(id)disableAction(id);
+    for(unsigned id:{actionId("input_sprint"),actionId("input_duck"),actionId("input_enter"),actionId("input_veh_exit"),
+                     actionId("input_context"),actionId("input_select_next_weapon"),actionId("input_select_prev_weapon"),
+                     actionId("input_next_weapon"),actionId("input_prev_weapon"),actionId("input_weapon_wheel_next"),
+                     actionId("input_weapon_wheel_prev"),actionId("input_toggle_holster"),actionId("input_quick_equip_item"),
+                     0xB238FE0Bu,0x6070D032u,0xCE303F91u,0xD0842EDFu,0xF78D7337u,0xFD0F0C2Cu,0xCC1075A7u,0xC70843F0u,0x8601EC91u})disableAction(id);
 }
 SRWLOCK manualLock=SRWLOCK_INIT;
 XINPUT_GAMEPAD manualState{};
@@ -375,7 +464,7 @@ void droneTick(){
     auto btn=[&](WORD mask){return (pad.wButtons&mask)!=0;};
     if(session.flying)exitChordUntil.store(now+400);
     AcquireSRWLockExclusive(&manualLock);manualState=pad;ReleaseSRWLockExclusive(&manualLock);
-    if(manualPad.load() && now<padUntil.load())reserveFlightControls();
+    if(manualPad.load() && now<padUntil.load()){reserveFlightControls();reserveFreecamControls();}
     bool menu=btn(XINPUT_GAMEPAD_DPAD_DOWN)||(focus&&down(VK_DOWN));
     const WORD start=startButton.load();
     bool x=btn(start)||(focus&&(down('X')||down(VK_SPACE)));
@@ -472,8 +561,8 @@ void droneTick(){
         if(fabsf(v.lift)<.09f)v.lift=0;
 
         v.zoom=float(btn(XINPUT_GAMEPAD_DPAD_LEFT))-float(btn(XINPUT_GAMEPAD_DPAD_RIGHT));
-        if(focus){
-            auto pair=[](int plus,int minus){return float(down(plus))-float(down(minus));};
+        if(focus&&!menu){
+            auto pair=[](const auto& plus,const auto& minus){return float(down(plus))-float(down(minus));};
             auto add=[](float& a,float b){a=fminf(1,fmaxf(-1,a+b));};
             add(v.forward,pair(g_keys.fwd,g_keys.back));add(v.strafe,pair(g_keys.right,g_keys.left));
             add(v.lift,pair(g_keys.up,g_keys.down));add(v.pan,pair('L','J'));add(v.tilt,pair('I','K'));
@@ -683,10 +772,11 @@ void VISE_CALL droneHud(void*,const vise_draw_api_v1* d){
         if(s<=0)return;
         const float x=w*.955f,y=h*.923f;
         const bool paused=g_pauseWanted.load();
-        char key[16];
-        if(g_keys.pause>=VK_F1 && g_keys.pause<=VK_F24)
-            sprintf_s(key,"F%d",g_keys.pause-VK_F1+1);
-        else sprintf_s(key,"0x%02X",g_keys.pause);
+        char key[16]="F2";
+        const int vk=g_keys.pause.vk[0];
+        if(vk>=VK_F1&&vk<=VK_F24)sprintf_s(key,"F%d",vk-VK_F1+1);
+        else if((vk>='A'&&vk<='Z')||(vk>='0'&&vk<='9'))sprintf_s(key,"%c",vk);
+        else for(auto& k:kNames)if(k.vk==vk&&strlen(k.name)<7){sprintf_s(key,"%s",k.name);break;}
         d->draw_rect(d->ctx,x-166*s,y-20*s,166*s,40*s,.02f,.035f,.045f,.84f,6*s);
         d->draw_text(d->ctx,x-64*s,y-11*s,viseshim::view(paused?"RESUME":"PAUSE"),1.16f*s,1,1,1,1,VISE_TEXT_ALIGN_RIGHT);
         d->draw_rect(d->ctx,x-53*s,y-14*s,45*s,28*s,.95f,.96f,1,1,4*s);

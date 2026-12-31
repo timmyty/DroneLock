@@ -51,6 +51,9 @@ const uintptr_t kPublisher = 0xF51CB0;
 const uint8_t kEntry[18] = {0x56, 0x57, 0x48, 0x81, 0xEC, 0xF8, 0x00, 0x00, 0x00,
                             0xC5, 0x78, 0x29, 0xBC, 0x24, 0xE0, 0x00, 0x00, 0x00};
 
+std::atomic<uintptr_t> g_title{0};
+uintptr_t titleBase() { auto t=g_title.load(); return t?t:(uintptr_t)GetModuleHandleW(kModule); }
+
 struct Vec4 { float x, y, z, w; };
 struct CamFrame {
     Vec4 right;    // 0x00
@@ -64,15 +67,33 @@ static_assert(offsetof(CamFrame, pos) == 0x30, "layout");
 static_assert(offsetof(CamFrame, fov) == 0x50, "layout");
 
 // ---- settings (DroneLock.ini beside the mod) --------------------------------
+// Each action takes up to four keys. The mouse wheel counts as two keys of our own.
+constexpr int kWheelUp=0x100,kWheelDown=0x101;
+struct Bind {
+    int vk[4]{};
+    bool has(int k) const { for(int v:vk) if(v&&v==k) return true; return false; }
+    bool any() const { return vk[0]!=0; }
+};
 struct Keys {
-    int toggle = VK_F3, freeze = VK_F4, pause = VK_F2;
-    int fwd = VK_NUMPAD8, back = VK_NUMPAD5, left = VK_NUMPAD4, right = VK_NUMPAD6;
-    int up = VK_NUMPAD9, down = VK_NUMPAD7;
-    int fast = VK_NUMPAD0, slow = VK_DECIMAL;
-    int speedUp = VK_ADD, speedDown = VK_SUBTRACT;
-    int rollLeft = VK_NUMPAD1, rollRight = VK_NUMPAD3, reset = VK_NUMPAD2;
-    int zoomIn = VK_MULTIPLY, zoomOut = VK_DIVIDE;
+    Bind toggle,freeze,pause,fwd,back,left,right,up,down,fast,slow,speedUp,speedDown,
+         rollLeft,rollRight,reset,zoomIn,zoomOut;
 } g_keys;
+struct Action { const wchar_t* name; Bind Keys::*bind; const char* standard; const char* before; };
+// "before" is the only key 1.1.1 and older wrote. A line still set to it gets the new pair once.
+const Action kActions[]={
+    {L"Toggle",&Keys::toggle,"F3","F3"},{L"FreezeRotation",&Keys::freeze,"Slash","0xBF"},
+    {L"PauseToggle",&Keys::pause,"F2","F2"},
+    {L"Forward",&Keys::fwd,"W, Num8","Num8"},{L"Back",&Keys::back,"S, Num5","Num5"},
+    {L"Left",&Keys::left,"A, Num4","Num4"},{L"Right",&Keys::right,"D, Num6","Num6"},
+    {L"Up",&Keys::up,"E, Num9","Num9"},{L"Down",&Keys::down,"Q, Num7","Num7"},
+    {L"Fast",&Keys::fast,"Shift, Num0","Num0"},{L"Slow",&Keys::slow,"Ctrl, NumDecimal","NumDecimal"},
+    {L"SpeedUp",&Keys::speedUp,"WheelUp, NumAdd","NumAdd"},
+    {L"SpeedDown",&Keys::speedDown,"WheelDown, NumSubtract","NumSubtract"},
+    {L"RollLeft",&Keys::rollLeft,"Z, Num1","Num1"},{L"RollRight",&Keys::rollRight,"C, Num3","Num3"},
+    {L"ResetRollAndZoom",&Keys::reset,"X, Num2","Num2"},
+    {L"ZoomIn",&Keys::zoomIn,"R, NumMultiply","NumMultiply"},
+    {L"ZoomOut",&Keys::zoomOut,"F, NumDivide","NumDivide"},
+};
 
 float g_speed = 8.0f;        // metres per second
 float g_fastMul = 6.0f, g_slowMul = 0.15f;
@@ -105,41 +126,93 @@ void logf(const char* fmt, ...) {
 }
 
 struct KeyName { const char* name; int vk; };
+// Compared without case, spaces, underscores or a leading VK_.
 const KeyName kNames[] = {
-    {"F1",VK_F1},{"F2",VK_F2},{"F3",VK_F3},{"F4",VK_F4},{"F11",VK_F11},{"F12",VK_F12},
-    {"Insert",VK_INSERT},{"Delete",VK_DELETE},{"Home",VK_HOME},{"End",VK_END},
-    {"PageUp",VK_PRIOR},{"PageDown",VK_NEXT},{"Up",VK_UP},{"Down",VK_DOWN},
-    {"Left",VK_LEFT},{"Right",VK_RIGHT},{"Space",VK_SPACE},{"Shift",VK_SHIFT},
-    {"Ctrl",VK_CONTROL},{"Alt",VK_MENU},{"Tab",VK_TAB},{"CapsLock",VK_CAPITAL},
-    {"Num0",VK_NUMPAD0},{"Num1",VK_NUMPAD1},{"Num2",VK_NUMPAD2},{"Num3",VK_NUMPAD3},
-    {"Num4",VK_NUMPAD4},{"Num5",VK_NUMPAD5},{"Num6",VK_NUMPAD6},{"Num7",VK_NUMPAD7},
-    {"Num8",VK_NUMPAD8},{"Num9",VK_NUMPAD9},{"NumDecimal",VK_DECIMAL},
-    {"NumAdd",VK_ADD},{"NumSubtract",VK_SUBTRACT},{"NumMultiply",VK_MULTIPLY},
-    {"NumDivide",VK_DIVIDE},{"Mouse4",VK_XBUTTON1},{"Mouse5",VK_XBUTTON2},
-    {"Mouse3",VK_MBUTTON},
+    {"Insert",VK_INSERT},{"Ins",VK_INSERT},{"Delete",VK_DELETE},{"Del",VK_DELETE},{"Home",VK_HOME},{"End",VK_END},
+    {"PageUp",VK_PRIOR},{"PgUp",VK_PRIOR},{"PageDown",VK_NEXT},{"PgDn",VK_NEXT},
+    {"Up",VK_UP},{"Down",VK_DOWN},{"Left",VK_LEFT},{"Right",VK_RIGHT},
+    {"ArrowUp",VK_UP},{"ArrowDown",VK_DOWN},{"ArrowLeft",VK_LEFT},{"ArrowRight",VK_RIGHT},
+    {"UpArrow",VK_UP},{"DownArrow",VK_DOWN},{"LeftArrow",VK_LEFT},{"RightArrow",VK_RIGHT},
+    {"Space",VK_SPACE},{"Spacebar",VK_SPACE},{"Enter",VK_RETURN},{"Return",VK_RETURN},
+    {"Escape",VK_ESCAPE},{"Esc",VK_ESCAPE},{"Backspace",VK_BACK},{"Tab",VK_TAB},{"CapsLock",VK_CAPITAL},
+    {"Shift",VK_SHIFT},{"LShift",VK_LSHIFT},{"LeftShift",VK_LSHIFT},{"RShift",VK_RSHIFT},{"RightShift",VK_RSHIFT},
+    {"Ctrl",VK_CONTROL},{"Control",VK_CONTROL},{"LCtrl",VK_LCONTROL},{"LeftCtrl",VK_LCONTROL},{"LControl",VK_LCONTROL},
+    {"RCtrl",VK_RCONTROL},{"RightCtrl",VK_RCONTROL},{"RControl",VK_RCONTROL},
+    {"Alt",VK_MENU},{"Menu",VK_MENU},{"LAlt",VK_LMENU},{"LeftAlt",VK_LMENU},{"LMenu",VK_LMENU},
+    {"RAlt",VK_RMENU},{"RightAlt",VK_RMENU},{"RMenu",VK_RMENU},
+    {"NumDecimal",VK_DECIMAL},{"NumDot",VK_DECIMAL},{"NumPeriod",VK_DECIMAL},{"NumDel",VK_DECIMAL},{"Num.",VK_DECIMAL},{"Decimal",VK_DECIMAL},
+    {"NumAdd",VK_ADD},{"NumPlus",VK_ADD},{"Num+",VK_ADD},{"Add",VK_ADD},
+    {"NumSubtract",VK_SUBTRACT},{"NumMinus",VK_SUBTRACT},{"Num-",VK_SUBTRACT},{"Subtract",VK_SUBTRACT},
+    {"NumMultiply",VK_MULTIPLY},{"Num*",VK_MULTIPLY},{"Multiply",VK_MULTIPLY},
+    {"NumDivide",VK_DIVIDE},{"NumSlash",VK_DIVIDE},{"Num/",VK_DIVIDE},{"Divide",VK_DIVIDE},
+    {"Mouse1",VK_LBUTTON},{"LMB",VK_LBUTTON},{"LeftMouse",VK_LBUTTON},{"LButton",VK_LBUTTON},
+    {"Mouse2",VK_RBUTTON},{"RMB",VK_RBUTTON},{"RightMouse",VK_RBUTTON},{"RButton",VK_RBUTTON},
+    {"Mouse3",VK_MBUTTON},{"MMB",VK_MBUTTON},{"MiddleMouse",VK_MBUTTON},{"MButton",VK_MBUTTON},
+    {"Mouse4",VK_XBUTTON1},{"XButton1",VK_XBUTTON1},{"Mouse5",VK_XBUTTON2},{"XButton2",VK_XBUTTON2},
+    {"WheelUp",kWheelUp},{"ScrollUp",kWheelUp},{"MouseWheelUp",kWheelUp},
+    {"WheelDown",kWheelDown},{"ScrollDown",kWheelDown},{"MouseWheelDown",kWheelDown},
+    {"Slash",VK_OEM_2},{"/",VK_OEM_2},{"Period",VK_OEM_PERIOD},{".",VK_OEM_PERIOD},{"Comma",VK_OEM_COMMA},
+    {"Minus",VK_OEM_MINUS},{"-",VK_OEM_MINUS},{"Equals",VK_OEM_PLUS},{"=",VK_OEM_PLUS},{"Plus",VK_OEM_PLUS},{"+",VK_OEM_PLUS},
+    {"Semicolon",VK_OEM_1},{"Quote",VK_OEM_7},{"'",VK_OEM_7},{"LeftBracket",VK_OEM_4},{"[",VK_OEM_4},
+    {"RightBracket",VK_OEM_6},{"]",VK_OEM_6},{"Backslash",VK_OEM_5},{"\\",VK_OEM_5},{"Tilde",VK_OEM_3},{"Grave",VK_OEM_3},{"`",VK_OEM_3},
 };
-
-int parseKey(const char* s, int fallback) {
-    while (*s == ' ') ++s;
-    if (!*s) return fallback;
-    for (auto& k : kNames) if (_stricmp(k.name, s) == 0) return k.vk;
-    if (s[1] == 0 && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= '0' && s[0] <= '9'))) return s[0];
-    if (s[1] == 0 && s[0] >= 'a' && s[0] <= 'z') return s[0] - 32;
-    if ((s[0] == '0') && (s[1] == 'x' || s[1] == 'X')) return (int)strtol(s, nullptr, 16);
-    return fallback;
+// One key name, already without spaces. 0 = not a key name.
+int parseKey(const char* s) {
+    if (!_strnicmp(s,"VK_",3)) s+=3;
+    char c[48];int n=0;
+    for(;*s&&n<47;++s) if(*s!=' '&&*s!='\t'&&(*s!='_'||!s[1])) c[n++]=*s;
+    c[n]=0;
+    if(!n) return 0;
+    if(!_strnicmp(c,"Numpad",6)) memmove(c+3,c+6,strlen(c+6)+1);   // Numpad8 = Num8
+    for (auto& k : kNames) if (_stricmp(k.name, c) == 0) return k.vk;
+    if (!c[1]) {
+        if(c[0]>='a'&&c[0]<='z') return c[0]-32;
+        if((c[0]>='A'&&c[0]<='Z')||(c[0]>='0'&&c[0]<='9')) return c[0];
+        return 0;
+    }
+    char* end=nullptr;
+    if(c[0]=='0'&&(c[1]=='x'||c[1]=='X')){long v=strtol(c,&end,16);return !*end&&v>0&&v<0xFF?(int)v:0;}
+    if((c[0]|32)=='f'){long v=strtol(c+1,&end,10);return !*end&&v>=1&&v<=24?VK_F1+(int)v-1:0;}
+    if(!_strnicmp(c,"Num",3)&&c[3]>='0'&&c[3]<='9'&&!c[4]) return VK_NUMPAD0+c[3]-'0';
+    return 0;
+}
+// "W, Num8 ; my note". False when a name is unknown (it goes to bad); None leaves the action without a key.
+bool parseBind(const char* text, Bind& out, char* bad, size_t badSize) {
+    char line[160];snprintf(line,sizeof line,"%s",text);
+    if(char* note=strpbrk(line,";#")) *note=0;
+    Bind b;int n=0;bool none=false,seen=false;
+    for(char* part=strtok(line,",|");part;part=strtok(nullptr,",|")) {
+        while(*part==' '||*part=='\t'||*part=='"') ++part;
+        for(size_t k=strlen(part);k&&(part[k-1]==' '||part[k-1]=='\t'||part[k-1]=='"');) part[--k]=0;
+        if(!*part) continue;
+        seen=true;
+        if(!_stricmp(part,"None")) {none=true;continue;}
+        int vk=parseKey(part);
+        if(!vk) {snprintf(bad,badSize,"%s",part);return false;}
+        if(n<4) b.vk[n++]=vk;
+    }
+    if(!seen||(!n&&!none)) {snprintf(bad,badSize,"(empty)");return false;}
+    out=b;return true;
 }
 
 const char kDefaultIni[] =
-    "; DroneLock settings. Key names: F1-F4, F11, F12, A-Z, 0-9, Num0-Num9,\n"
-    "; NumAdd, NumSubtract, NumMultiply, NumDivide, NumDecimal, Insert, Delete,\n"
-    "; Home, End, PageUp, PageDown, Up, Down, Left, Right, Mouse3-5, or 0xNN.\n"
-    "; Numpad defaults avoid VODKA's bindings (WASD, arrows, IJKL...).\n"
+    "; DroneLock settings. Save this file while playing: changes work within a second.\n"
+    "; DroneLock.log beside it lists the keys in use and any name it did not understand.\n"
+    ";\n"
+    "; Up to four keys per action, separated by commas. None = no key.\n"
+    "; A-Z, 0-9, F1-F24, Num0-Num9, NumAdd, NumSubtract, NumMultiply, NumDivide, NumDecimal,\n"
+    "; Up, Down, Left, Right, Insert, Delete, Home, End, PageUp, PageDown, Space, Enter, Tab,\n"
+    "; CapsLock, Backspace, Shift, Ctrl, Alt (LShift, RCtrl... for one side), Mouse1-Mouse5,\n"
+    "; WheelUp, WheelDown, Slash, Comma, Period, Minus, Equals, or a key code such as 0xBF.\n"
+    "; The numpad keys need Num Lock on.\n"
     "[Keys]\n"
-    "; Ctrl is optional\nToggle = F3\n; hold the camera angle (0xBF = the / key)\nFreezeRotation = 0xBF\n; while freecam is on: time stopped / running\nPauseToggle = F2\n"
-    "Forward = Num8\nBack = Num5\nLeft = Num4\nRight = Num6\nUp = Num9\nDown = Num7\n"
-    "Fast = Num0\nSlow = NumDecimal\nSpeedUp = NumAdd\nSpeedDown = NumSubtract\n"
-    "RollLeft = Num1\nRollRight = Num3\nResetRollAndZoom = Num2\n"
-    "ZoomIn = NumMultiply\nZoomOut = NumDivide\n"
+    "Toggle = F3\n; hold the camera angle\nFreezeRotation = Slash\n; while freecam is on: time stopped / running\nPauseToggle = F2\n"
+    "Forward = W, Num8\nBack = S, Num5\nLeft = A, Num4\nRight = D, Num6\nUp = E, Num9\nDown = Q, Num7\n"
+    "; while held\nFast = Shift, Num0\nSlow = Ctrl, NumDecimal\n"
+    "SpeedUp = WheelUp, NumAdd\nSpeedDown = WheelDown, NumSubtract\n"
+    "RollLeft = Z, Num1\nRollRight = C, Num3\nResetRollAndZoom = X, Num2\n"
+    "ZoomIn = R, NumMultiply\nZoomOut = F, NumDivide\n"
+    "; set by the mod, leave it\nLayout = 2\n"
     "[Tuning]\n"
     "; metres per second\nSpeed = 8\nFastMultiplier = 6\nSlowMultiplier = 0.15\n"
     "RollDegreesPerSecond = 45\nZoomRate = 1.6\n"
@@ -177,26 +250,37 @@ void loadIni() {
     if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
         if (FILE* f = _wfopen(path, L"wb")) { fwrite(kDefaultIni, 1, sizeof(kDefaultIni) - 1, f); fclose(f); }
     }
-    auto key = [&](const wchar_t* name, int& out) {
-        wchar_t w[64]; char a[64];
-        GetPrivateProfileStringW(L"Keys", name, L"", w, 64, path);
-        WideCharToMultiByte(CP_ACP, 0, w, -1, a, 64, nullptr, nullptr);
-        out = parseKey(a, out);
-    };
+    // Files from before 1.2.0 only name the numpad key. Lines nobody changed get the new keys too.
+    const bool upgrade=GetPrivateProfileIntW(L"Keys",L"Layout",1,path)<2;
+    if(upgrade) {
+        wchar_t kept[MAX_PATH];swprintf(kept,MAX_PATH,L"%lsDroneLock.ini.before-1.2.0",g_dir);
+        CopyFileW(path,kept,TRUE);
+        WritePrivateProfileStringW(L"Keys",L"Layout",L"2",path);
+        logf("DroneLock.ini: added the WASD and mouse keys, your own changes are kept");
+    }
+    char used[900];int at=0;
+    for(auto& a:kActions) {
+        wchar_t w[160];char text[160],bad[64]="";Bind standard;
+        parseBind(a.standard,standard,bad,sizeof bad);
+        GetPrivateProfileStringW(L"Keys",a.name,L"",w,160,path);
+        WideCharToMultiByte(CP_ACP,0,w,-1,text,160,nullptr,nullptr);
+        Bind got,old;const bool given=w[0]!=0;
+        bool good=given&&parseBind(text,got,bad,sizeof bad);
+        if(upgrade&&(!given||(good&&parseBind(a.before,old,bad,sizeof bad)&&!memcmp(&got,&old,sizeof got)))) {
+            wchar_t value[64];MultiByteToWideChar(CP_ACP,0,a.standard,-1,value,64);
+            WritePrivateProfileStringW(L"Keys",a.name,value,path);
+            got=standard;good=true;snprintf(text,sizeof text,"%s",a.standard);
+        }
+        if(given&&!good) logf("DroneLock.ini: %ls = %s: '%s' is not a key name, using %s",a.name,text,bad,a.standard);
+        g_keys.*a.bind=good?got:standard;
+        if(at<(int)sizeof used-90) at+=snprintf(used+at,sizeof used-at,"%s%ls=%s",at?" | ":"",a.name,good?text:a.standard);
+    }
+    logf("keys from %lsDroneLock.ini: %s",g_dir,used);
     auto num = [&](const wchar_t* name, float& out) {
         wchar_t w[64];
         GetPrivateProfileStringW(L"Tuning", name, L"", w, 64, path);
         if (w[0]) { float v = (float)_wtof(w); if (std::isfinite(v) && v > 0) out = v; }
     };
-    key(L"Toggle", g_keys.toggle); key(L"FreezeRotation", g_keys.freeze); key(L"PauseToggle", g_keys.pause);
-    key(L"Forward", g_keys.fwd); key(L"Back", g_keys.back);
-    key(L"Left", g_keys.left); key(L"Right", g_keys.right);
-    key(L"Up", g_keys.up); key(L"Down", g_keys.down);
-    key(L"Fast", g_keys.fast); key(L"Slow", g_keys.slow);
-    key(L"SpeedUp", g_keys.speedUp); key(L"SpeedDown", g_keys.speedDown);
-    key(L"RollLeft", g_keys.rollLeft); key(L"RollRight", g_keys.rollRight);
-    key(L"ResetRollAndZoom", g_keys.reset);
-    key(L"ZoomIn", g_keys.zoomIn); key(L"ZoomOut", g_keys.zoomOut);
     num(L"Speed", g_speed); num(L"FastMultiplier", g_fastMul); num(L"SlowMultiplier", g_slowMul);
     num(L"RollDegreesPerSecond", g_rollRate); num(L"ZoomRate", g_zoomRate);
     g_invertStrafe = GetPrivateProfileIntW(L"Tuning", L"InvertStrafe", 0, path) != 0;
@@ -218,14 +302,44 @@ void loadIni() {
     }
 }
 
+// VISE can run a plugin from a copy in plugins\\.vise-hot. The settings the player edits are one folder up.
+void leaveCopyFolder(wchar_t* dir) {
+    size_t n=wcslen(dir);const wchar_t* copy=L"\\.vise-hot\\";const size_t k=wcslen(copy);
+    if(n>k&&!_wcsicmp(dir+n-k,copy)) dir[n-k+1]=0;
+}
+// Set by the watcher thread when DroneLock.ini was saved; the camera thread then reads it again.
+std::atomic<bool> iniChanged{false};
+DWORD WINAPI watchIni(void*) {
+    wchar_t path[MAX_PATH];swprintf(path,MAX_PATH,L"%lsDroneLock.ini",g_dir);
+    auto stamp=[&]{WIN32_FILE_ATTRIBUTE_DATA d{};
+        return GetFileAttributesExW(path,GetFileExInfoStandard,&d)?ULONGLONG(d.ftLastWriteTime.dwHighDateTime)<<32|d.ftLastWriteTime.dwLowDateTime:0ull;};
+    for(ULONGLONG seen=stamp();;) {
+        Sleep(500);
+        auto now=stamp();
+        if(now&&now!=seen) {seen=now;Sleep(150);iniChanged.store(true);}
+    }
+}
+
 // ---- input ----------------------------------------------------------------
+// Wheel notches since the last camera frame, and the ones this frame may use.
+std::atomic<long> g_wheel{0};
+int wheelNow=0;
 bool gameFocused() {
     HWND w = GetForegroundWindow();
     if (!w) return false;
     DWORD pid = 0; GetWindowThreadProcessId(w, &pid);
     return pid == GetCurrentProcessId();
 }
-bool down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+bool down(int vk) { return vk>0 && vk<0x100 && (GetAsyncKeyState(vk) & 0x8000) != 0; }
+bool down(const Bind& b) { for(int v:b.vk) if(down(v)) return true; return false; }
+int notches(const Bind& b) { return wheelNow>0&&b.has(kWheelUp)?wheelNow:wheelNow<0&&b.has(kWheelDown)?-wheelNow:0; }
+// In the shower scene the letter keys stay the game's: only numpad keys turn the camera,
+// unless the action has none.
+bool downInShower(const Bind& b) {
+    bool pad=false;
+    for(int v:b.vk) if(v>=VK_NUMPAD0&&v<=VK_DIVIDE) {pad=true;if(down(v)) return true;}
+    return !pad&&down(b);
+}
 // Losing focus must not end a shot. Keyboard and mouse need focus, as those keys belong to the
 // program in front; the controller counts as long as the game window is not minimised.
 bool padAllowed(bool focus, bool knownWindow, bool minimised) { return focus || (knownWindow && !minimised); }
@@ -242,7 +356,9 @@ bool freecamShortcut(bool edge, bool /*ctrl*/, bool alt, bool shift) {
 }
 
 struct Edge { bool was = false; bool pressed(int vk, bool focus) {
-    bool now = focus && down(vk); bool p = now && !was; was = now; return p; } };
+    bool now = focus && down(vk); bool p = now && !was; was = now; return p; }
+    bool pressed(const Bind& b, bool focus) {
+    bool now = focus && down(b); bool p = (now && !was) || (focus && notches(b)); was = now; return p; } };
 
 // ---- mouse ----------------------------------------------------------------
 // VODKA owns the process's raw mouse registration (and takes it back if
@@ -273,10 +389,35 @@ std::atomic<ULONGLONG> exitLookAt{0};
 thread_local POINT t_lastGet{};
 thread_local unsigned long long t_lastGetAt = 0;
 
+void noteWheel(const RAWMOUSE& m) {
+    if((m.usButtonFlags&RI_MOUSE_WHEEL)&&g_mouseWanted.load(std::memory_order_relaxed)) g_wheel.fetch_add(SHORT(m.usButtonData)>0?1:-1);
+}
+using GetRawInputBuffer_t = UINT(WINAPI*)(PRAWINPUT, PUINT, UINT);
+GetRawInputBuffer_t g_origBuffer = nullptr;
+UINT WINAPI bufferWrap(PRAWINPUT data, PUINT size, UINT hdr) {
+    UINT n=g_origBuffer(data,size,hdr);
+    if(!data||n==(UINT)-1) return n;
+    auto* p=reinterpret_cast<const uint8_t*>(data);
+    for(UINT i=0;i<n;i++) {
+        auto* ri=reinterpret_cast<const RAWINPUT*>(p);
+        if(ri->header.dwSize<sizeof(RAWINPUTHEADER)) break;
+        if(ri->header.dwType==RIM_TYPEMOUSE) {
+            auto& m=ri->data.mouse;noteWheel(m);
+            if(!(m.usFlags&MOUSE_MOVE_ABSOLUTE)&&(m.lLastX||m.lLastY)) {
+                if(restoringView.load()&&labs(m.lLastX)+labs(m.lLastY)>=2) exitLookAt=GetTickCount64();
+                if(g_mouseWanted.load()) {g_rawX+=m.lLastX;g_rawY+=m.lLastY;g_rawSeen=(long long)GetTickCount64();}
+            }
+        }
+        p+=(ri->header.dwSize+7)&~7u;
+    }
+    return n;
+}
+
 UINT WINAPI rawWrap(HRAWINPUT h, UINT cmd, LPVOID data, PUINT size, UINT hdr) {
     UINT r = g_origRaw(h, cmd, data, size, hdr);
     if (cmd == RID_INPUT && data && r != (UINT)-1 && r >= sizeof(RAWINPUTHEADER) + sizeof(RAWMOUSE)) {
         auto* pi = static_cast<const RAWINPUT*>(data);
+        if (pi->header.dwType == RIM_TYPEMOUSE) noteWheel(pi->data.mouse);
         if (pi->header.dwType == RIM_TYPEMOUSE && !(pi->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
             g_passX.fetch_add(labs(pi->data.mouse.lLastX)); g_passY.fetch_add(pi->data.mouse.lLastY);
         }
@@ -348,6 +489,18 @@ void* patchImport(HMODULE module, const char* name, void* wrap, const char* libr
     return nullptr;
 }
 
+// The program that reads the mouse and the pad: the runner's exe, or the library that holds the
+// runner's code in the native versions of Tequila and VODKA.
+void* patchRunner(const char* name, void* wrap, const char* library="user32.dll") {
+    void* original=nullptr;
+    for(const wchar_t* part:{(const wchar_t*)nullptr,L"tequila_native.dll",L"hustler_game.dll"}) {
+        HMODULE m=GetModuleHandleW(part);
+        void* o=m?patchImport(m,name,wrap,library):nullptr;
+        if(o&&o!=wrap&&!original) original=o;
+    }
+    return original;
+}
+
 template <class F> F fromUser32(const char* name) {
     FARPROC f = GetProcAddress(GetModuleHandleW(L"user32.dll"), name);
     F out; memcpy(&out, &f, sizeof(out)); return out;
@@ -367,11 +520,12 @@ void hideExitChord(XINPUT_GAMEPAD& pad,bool flying,bool& held){
     else if(flying&&(pad.wButtons&XINPUT_GAMEPAD_DPAD_DOWN))held=true;
     if(held)pad.wButtons&=~XINPUT_GAMEPAD_B;
 }
-void cameraControls(XINPUT_GAMEPAD& pad,bool capture){
+void cameraControls(XINPUT_GAMEPAD& pad,bool capture,bool freecam=false){
     if(!capture)return;
     pad.sThumbLX=pad.sThumbLY=pad.sThumbRX=pad.sThumbRY=0;
     pad.bLeftTrigger=pad.bRightTrigger=0;
     pad.wButtons &= ~(XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER);
+    if(freecam)pad.wButtons &= ~(XINPUT_GAMEPAD_LEFT_THUMB|XINPUT_GAMEPAD_DPAD_LEFT|XINPUT_GAMEPAD_DPAD_RIGHT|XINPUT_GAMEPAD_DPAD_UP);
 }
 DWORD WINAPI readGamePad(DWORD slot,XINPUT_STATE* state){
     auto status=gamePadReader(slot,state);
@@ -382,7 +536,7 @@ DWORD WINAPI readGamePad(DWORD slot,XINPUT_STATE* state){
         const bool capture=tick<padUntil.load()||tick<framingUntil.load();
         if(prior[slot].exchange(capture)!=capture)++generation[slot];
         state->dwPacketNumber+=generation[slot].load();
-        cameraControls(state->Gamepad,capture);
+        cameraControls(state->Gamepad,capture,tick<padUntil.load());
         static thread_local bool held[4]{};
         hideExitChord(state->Gamepad,GetTickCount64()<exitChordUntil.load(),held[slot]);
     }
@@ -393,7 +547,7 @@ void installGamePad(){
     auto fn=lib?GetProcAddress(lib,"XInputGetState"):nullptr;
     if(!fn)return;
     memcpy(&gamePadReader,&fn,sizeof(fn));
-    void* original=patchImport(GetModuleHandleW(nullptr),"XInputGetState",(void*)&readGamePad,"xinput1_4.dll");
+    void* original=patchRunner("XInputGetState",(void*)&readGamePad,"xinput1_4.dll");
     if(original)memcpy(&gamePadReader,&original,sizeof(original));
     logf("gamepad camera isolation: %s",original?"ready":"native actions only");
 }
@@ -403,16 +557,17 @@ void hookMouse() {
     g_origGetCur = fromUser32<GetCursorPos_t>("GetCursorPos");
     g_origSetCur = fromUser32<SetCursorPos_t>("SetCursorPos");
     if (!g_origRaw || !g_origGetCur || !g_origSetCur) { logf("mouse: user32 functions missing"); return; }
-    HMODULE vodka = GetModuleHandleW(nullptr);
+    g_origBuffer = fromUser32<GetRawInputBuffer_t>("GetRawInputBuffer");
     // If another mod wrapped these first, keep calling its wrapper.
-    void* r = patchImport(vodka, "GetRawInputData", (void*)&rawWrap);
+    void* r = patchRunner("GetRawInputData", (void*)&rawWrap);
     if (r) memcpy(&g_origRaw, &r, sizeof(r));
-    void* g = patchImport(vodka, "GetCursorPos", (void*)&getCurWrap);
+    void* g = patchRunner("GetCursorPos", (void*)&getCurWrap);
     if (g) memcpy(&g_origGetCur, &g, sizeof(g));
-    void* c = patchImport(vodka, "SetCursorPos", (void*)&setCurWrap);
+    void* c = patchRunner("SetCursorPos", (void*)&setCurWrap);
     if (c) memcpy(&g_origSetCur, &c, sizeof(c));
+    if (g_origBuffer) { void* b = patchRunner("GetRawInputBuffer", (void*)&bufferWrap); if (b) memcpy(&g_origBuffer, &b, sizeof(b)); }
     g_mouseHooked.store(true);
-    logf("mouse: raw input %s, VODKA cursor path %s, own cursor fallback ready",
+    logf("mouse: raw input %s, runner cursor path %s, own cursor fallback ready",
          r ? "copied" : "not found", (g && c) ? "copied" : "not found");
 }
 
@@ -842,6 +997,8 @@ void update(CamFrame* f) {
     if (dt > 0.1f) dt = 0.1f;
 
     const bool focus = gameFocused();
+    if(iniChanged.exchange(false)) {logf("DroneLock.ini was saved, reading it again");loadIni();}
+    wheelNow=int(g_wheel.exchange(0));
     ULONGLONG session=showerStart.load();
     if(session && GetTickCount64()-session>600000) session=0;
     auto stamp=GetTickCount64();
@@ -877,7 +1034,7 @@ void update(CamFrame* f) {
         if(readPlayer(player)) preview={*f,player,stamp};
     }
     static ULONGLONG blendOutAt=0; CamFrame& lastFree=g_lastFreeFrame;
-    if(freecamShortcut(toggleEdge,down(VK_CONTROL),down(VK_MENU),down(VK_SHIFT))) {
+    if(freecamShortcut(toggleEdge,down(VK_CONTROL),down(VK_MENU)&&!g_on,down(VK_SHIFT)&&!g_on)) {
         if(g_on && !autoShower && g_exitBlendMs>0) blendOutAt=GetTickCount64();
         g_on=!g_on; autoShower=g_on && session; followOpening=false;
         g_velX=g_velY=g_velZ=0;
@@ -932,15 +1089,17 @@ void update(CamFrame* f) {
     Vec4 pivot{};
     if(autoShower && !currentPivot(session,pivot)) return;
     const auto sticks=manualPad.load()?manualAxes():XINPUT_GAMEPAD{};
+    // Keys that also belong to the game wait while a menu or the map is open.
+    const bool typing=focus&&!scriptStalled(stamp);
     if (ownLook || g_frozen || autoShower || manualPad.load()) {
         long dx = 0, dy = 0;
         if (ownLook && !g_frozen && focus && !handMode) takeMouse(dx, dy);
         if(autoShower) filterOrbitMouse(ownLook && focus && !handMode && !g_frozen,dx,dy,GetTickCount64()-g_rawSeen.load()<250);
         if(followOpening) {
             g_px=f->pos.x;g_py=f->pos.y;g_pz=f->pos.z;lookFromFrame(f);
-            bool move=focus && (down(g_keys.fwd)||down(g_keys.back)||down(g_keys.left)||down(g_keys.right)||
-                down(g_keys.up)||down(g_keys.down)||down(g_keys.rollLeft)||down(g_keys.rollRight)||
-                down(g_keys.zoomIn)||down(g_keys.zoomOut));
+            bool move=false;
+            for(auto b:{&Keys::fwd,&Keys::back,&Keys::left,&Keys::right,&Keys::up,&Keys::down,
+                        &Keys::rollLeft,&Keys::rollRight,&Keys::zoomIn,&Keys::zoomOut}) move|=focus&&downInShower(g_keys.*b);
             float sx0,sy0; bool stick=focus && padStick(sx0,sy0);
             if(!move && !stick && !g_frozen && labs(dx)+labs(dy)<2) return;
             followOpening=false;recenterOrbit();
@@ -975,11 +1134,11 @@ void update(CamFrame* f) {
             }
         }
         if(autoShower && focus && !down(VK_CONTROL)) {   // Ctrl+numpad belongs to the shower fit keys
-            float rate=(down(g_keys.slow)?.25f:down(g_keys.fast)?2.f:1.f)*dt;
-            g_yaw+=g_kyaw*rate*1.65f*(int(down(g_keys.right))-int(down(g_keys.left)));
-            orbitRadius=fmaxf(.40f,fminf(4.f,orbitRadius+rate*(int(down(g_keys.back))-int(down(g_keys.fwd)))));
-            orbitHeight=fmaxf(-.6f,fminf(.91f,orbitHeight+.65f*rate*(int(down(g_keys.up))-int(down(g_keys.down)))));
-            if(down(g_keys.reset)) recenterOrbit();
+            float rate=(downInShower(g_keys.slow)?.25f:downInShower(g_keys.fast)?2.f:1.f)*dt;
+            g_yaw+=g_kyaw*rate*1.65f*(int(downInShower(g_keys.right))-int(downInShower(g_keys.left)));
+            orbitRadius=fmaxf(.40f,fminf(4.f,orbitRadius+rate*(int(downInShower(g_keys.back))-int(downInShower(g_keys.fwd)))));
+            orbitHeight=fmaxf(-.6f,fminf(.91f,orbitHeight+.65f*rate*(int(downInShower(g_keys.up))-int(downInShower(g_keys.down)))));
+            if(downInShower(g_keys.reset)) recenterOrbit();
         }
         basis(g_yaw, g_pitch, r, fw, u, g_kr, g_ku);
         if(autoShower) orbitPosition(pivot,fw,f->pos);
@@ -993,17 +1152,26 @@ void update(CamFrame* f) {
              src[g_diagSrc & 7], g_frozen ? ", rotation frozen (F4)" : "", focus ? "" : ", game window not focused");
         g_diagAt = GetTickCount64(); g_diagFrames = g_diagX = g_diagY = 0; g_diagSrc = 0;
     }
-    if (eSpeedUp.pressed(g_keys.speedUp, focus))   g_speed = fminf(g_speed * 1.25f, 400.0f);
-    if (eSpeedDown.pressed(g_keys.speedDown, focus)) g_speed = fmaxf(g_speed / 1.25f, 0.25f);
-    if (eReset.pressed(g_keys.reset, focus)) { g_roll = 0.0f; g_zoom = 1.0f; }
+    // Controller: L3 is fast until the left stick is let go, D-pad Up resets, Left and Right zoom.
+    static bool padFast=false,padReset=false;
+    const bool stickOut=axis(sticks.sThumbLX)!=0||axis(sticks.sThumbLY)!=0||sticks.bLeftTrigger>40||sticks.bRightTrigger>40;
+    if(sticks.wButtons&XINPUT_GAMEPAD_LEFT_THUMB) padFast=true; else if(!stickOut) padFast=false;
+    const bool padUp=(sticks.wButtons&XINPUT_GAMEPAD_DPAD_UP)!=0;
+    if(padUp&&!padReset) {g_roll=0;g_zoom=1;}
+    padReset=padUp;
+    if (eSpeedUp.pressed(g_keys.speedUp, typing))   g_speed = fminf(g_speed * 1.25f, 400.0f);
+    if (eSpeedDown.pressed(g_keys.speedDown, typing)) g_speed = fmaxf(g_speed / 1.25f, 0.25f);
+    if (eReset.pressed(g_keys.reset, typing)&&(!autoShower||downInShower(g_keys.reset))) { g_roll = 0.0f; g_zoom = 1.0f; }
 
     if (focus || manualPad.load()) {
-        auto key = [focus](int vk) { return focus && down(vk); };
+        auto key = [typing](const Bind& b) { return typing && (autoShower?downInShower(b):down(b)); };
         float rate = g_rollRate * 3.14159265f / 180.0f;
         if (key(g_keys.rollLeft))  g_roll -= rate * dt;
         if (key(g_keys.rollRight)) g_roll += rate * dt;
-        if (key(g_keys.zoomIn))  g_zoom /= powf(g_zoomRate, dt);
-        if (key(g_keys.zoomOut)) g_zoom *= powf(g_zoomRate, dt);
+        const float padZoom=float((sticks.wButtons&XINPUT_GAMEPAD_DPAD_LEFT)!=0)-float((sticks.wButtons&XINPUT_GAMEPAD_DPAD_RIGHT)!=0);
+        float wider=(float(key(g_keys.zoomOut))-float(key(g_keys.zoomIn))+padZoom)*dt;
+        if(typing) wider+=.15f*(notches(g_keys.zoomOut)-notches(g_keys.zoomIn));
+        if(wider!=0) g_zoom*=powf(g_zoomRate,wider);
         if (g_zoom < 0.02f) g_zoom = 0.02f;
         if (g_zoom > 4.0f) g_zoom = 4.0f;
 
@@ -1013,7 +1181,7 @@ void update(CamFrame* f) {
         mf+=axis(sticks.sThumbLY);ms+=axis(sticks.sThumbLX);
         mu+=(int(sticks.bRightTrigger)-int(sticks.bLeftTrigger))/255.f;
         if (g_invertStrafe) ms = -ms;
-        float speed = autoShower ? 0.f : g_speed * (key(g_keys.fast) ? g_fastMul : 1.f) * (key(g_keys.slow) ? g_slowMul : 1.f);
+        float speed = autoShower ? 0.f : g_speed * (key(g_keys.fast)||padFast ? g_fastMul : 1.f) * (key(g_keys.slow) ? g_slowMul : 1.f);
         float ux = g_worldVertical ? 0.f : u.x, uy = g_worldVertical ? 0.f : u.y, uz = g_worldVertical ? 1.f : u.z;
         float wx = fw.x * mf + r.x * ms + ux * mu, wy = fw.y * mf + r.y * ms + uy * mu, wz = fw.z * mf + r.z * ms + uz * mu;
         float wl = sqrtf(wx*wx+wy*wy+wz*wz); if (wl > 1.f) { wx/=wl; wy/=wl; wz/=wl; }
@@ -1078,6 +1246,22 @@ void absJump(uint8_t* at, const void* to) {
     memcpy(at + 6, &to, 8);
 }
 
+// For a title that is already running (Tequila loads mods late): VISE places the hook safely.
+bool installThroughVise() {
+    auto* h=viseshim::host;
+    for(int i=0;i<300&&!(h&&viseshim::hostReady.load());++i) {Sleep(100);h=viseshim::host;}
+    if(!h||!h->register_hook) {logf("VISE offers no hooks here");return false;}
+    static vise_handle_t hook{};
+    vise_hook_desc_v1 d{};
+    d.size=sizeof d;d.target_rva=kPublisher;d.detour=reinterpret_cast<void*>(&freecam_stub);
+    d.original=&freecam_trampoline;d.expected=kEntry;d.expected_len=sizeof kEntry;
+    vise_status_t st=VISE_ERR_UNAVAILABLE;
+    for(int i=0;i<50&&st==VISE_ERR_UNAVAILABLE;++i) {st=h->register_hook(h->ctx,&d,&hook);if(st==VISE_ERR_UNAVAILABLE)Sleep(200);}
+    if(st==VISE_OK) {logf("installed at title+%#llx through VISE",(unsigned long long)kPublisher);return true;}
+    logf("VISE could not place the camera hook (status %d)",(int)st);
+    return false;
+}
+
 bool install(uintptr_t base) {
     uint8_t* entry = reinterpret_cast<uint8_t*>(base + kPublisher);
     if (memcmp(entry, kEntry, sizeof(kEntry)) != 0) {
@@ -1106,17 +1290,33 @@ bool install(uintptr_t base) {
     return true;
 }
 
+// The title as VISE knows it, whatever the runner named it (Tequila and VODKA Native).
+uintptr_t titleFromVise() {
+    if(!viseshim::hostReady.load()||!viseshim::host||!viseshim::host->target_image) return 0;
+    vise_target_image_info_v1 image{};image.size=sizeof image;
+    if(viseshim::host->target_image(viseshim::host->ctx,&image)!=VISE_OK) return 0;
+    return image.image_size>kPublisher+sizeof kEntry?(uintptr_t)image.base_address:0;
+}
 DWORD WINAPI waitForTitle(void*) {
     // VODKA loads mods before it maps the title, so wait for the mapping and
     // patch before title code runs. Give up after 10 minutes.
+    wchar_t exe[MAX_PATH]{};GetModuleFileNameW(nullptr,exe,MAX_PATH);
+    const wchar_t* name=wcsrchr(exe,L'\\');name=name?name+1:exe;
+    logf("runner: %ls",name);
+    const bool tequila=!_wcsnicmp(name,L"tequila",7);
     for (int i = 0; i < 600000; ++i) {
-        if (HMODULE m = GetModuleHandleW(kModule)) {
-            install(reinterpret_cast<uintptr_t>(m));
+        uintptr_t base=(uintptr_t)GetModuleHandleW(kModule);
+        const bool named=base!=0;
+        if(!base) base=titleFromVise();
+        if (base) {
+            g_title.store(base);
+            if((tequila||!named)&&installThroughVise()) return 0;
+            install(base);
             return 0;
         }
         Sleep(1);
     }
-    logf("not installed: %ls never appeared (unsupported game build?)", kModule);
+    logf("not installed: the game image never appeared (unsupported game build?)");
     return 0;
 }
 
@@ -1138,13 +1338,15 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void*) {
                            reinterpret_cast<LPCWSTR>(&DllMain), &pinned);
         GetModuleFileNameW(self, g_dir, MAX_PATH);
         if (wchar_t* slash = wcsrchr(g_dir, L'\\')) slash[1] = 0;
+        leaveCopyFolder(g_dir);
         wchar_t logPath[MAX_PATH];
         swprintf(logPath, MAX_PATH, L"%lsDroneLock.log", g_dir);
         g_log = _wfopen(logPath, L"w");
         loadIni();
         QueryPerformanceFrequency(&g_freq);
-        logf("DroneLock 1.1.1 for VISE loaded, waiting for the title");
+        logf("DroneLock 1.2.0 for VISE loaded, waiting for the title");
         if (HANDLE t = CreateThread(nullptr, 0, waitForTitle, nullptr, 0, nullptr)) CloseHandle(t);
+        if (HANDLE t = CreateThread(nullptr, 0, watchIni, nullptr, 0, nullptr)) CloseHandle(t);
         installGamePad();
         if (g_mouseLook) hookMouse();
         if (HANDLE t = CreateThread(nullptr, 0, [](void*) -> DWORD {
@@ -1160,10 +1362,10 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void*) {
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     if (!vise_host_compatible(host)) return VISE_ERR_ABI_MISMATCH;
     if (!info) return VISE_ERR_INVALID_ARG;
-    *info = {sizeof(*info), VISE_ABI_MAJOR, VISE_ABI_MINOR, viseshim::view("DroneLock"), viseshim::view("1.1.1"), viseshim::view("timmyty")};
+    *info = {sizeof(*info), VISE_ABI_MAJOR, VISE_ABI_MINOR, viseshim::view("DroneLock"), viseshim::view("1.2.0"), viseshim::view("timmyty")};
     viseshim::host = host; viseshim::hostReady = true;
     bool hasHud=host->register_hud && host->unregister_hud && host->register_hud(host->ctx,droneHud,nullptr,&droneHudId)==VISE_OK;
-    viseshim::log(hasHud?"DroneLock 1.1.1 ready with HUD":"DroneLock 1.1.1 ready without HUD");
+    viseshim::log(hasHud?"DroneLock 1.2.0 ready with HUD":"DroneLock 1.2.0 ready without HUD");
     return VISE_OK;
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
