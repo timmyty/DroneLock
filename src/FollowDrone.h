@@ -324,17 +324,40 @@ struct FlightSession {
     }
     uint64_t playerHi=0;
 };
+// Any press, or a stick or trigger clearly off centre. Small drift on an idle pad does not count.
+bool padInUse(const XINPUT_GAMEPAD& p){
+    auto away=[](SHORT v){return v>9000||v<-9000;};
+    return p.wButtons||p.bLeftTrigger>40||p.bRightTrigger>40||away(p.sThumbLX)||away(p.sThumbLY)||away(p.sThumbRX)||away(p.sThumbRY);
+}
+// Several pads can be connected. Follow the one in use and stay on it until it is idle and another is touched.
+struct PadPicker {
+    int slot=-1;
+    int pick(const bool (&on)[4],const XINPUT_GAMEPAD (&pads)[4]){
+        if(slot>=0&&(!on[slot]))slot=-1;
+        if(slot>=0&&padInUse(pads[slot]))return slot;
+        for(int i=0;i<4;i++)if(on[i]&&i!=slot&&padInUse(pads[i]))return slot=i;
+        if(slot<0)for(int i=0;i<4;i++)if(on[i])return slot=i;
+        return slot;
+    }
+};
 XINPUT_GAMEPAD flightPad(ULONGLONG now){
     static ULONGLONG retry[4]{};
-    static unsigned slot=0;
-    for(unsigned k=0;k<4;k++){
-        unsigned i=(slot+k)%4;
+    static PadPicker picker;
+    static int shown=-1;
+    bool on[4]{};XINPUT_GAMEPAD pads[4]{};
+    for(unsigned i=0;i<4;i++){
         if(now<retry[i])continue;
         XINPUT_STATE s{};
-        if(XInputGetState(i,&s)==ERROR_SUCCESS){slot=i;return s.Gamepad;}
-        retry[i]=now+2000;
+        if(XInputGetState(i,&s)==ERROR_SUCCESS){on[i]=true;pads[i]=s.Gamepad;}
+        else retry[i]=now+2000;
     }
-    return {};
+    const int k=picker.pick(on,pads);
+    if(k!=shown){
+        shown=k;
+        if(k<0)logf("controller: none");
+        else logf("controller: using %d of %d%d%d%d",k+1,on[0],on[1],on[2],on[3]);
+    }
+    return k<0?XINPUT_GAMEPAD{}:pads[k];
 }
 SRWLOCK manualLock=SRWLOCK_INIT;
 XINPUT_GAMEPAD manualState{};

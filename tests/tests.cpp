@@ -46,6 +46,17 @@ int main(){
     assert(axis(raw.sThumbLX)>0&&axis(raw.sThumbLY)<0);
     auto restored=raw;cameraControls(restored,false);assert(!memcmp(&raw,&restored,sizeof(raw)));
     puts("PASS: camera reads sticks, aircraft receives neutral axes, exit restores inputs");
+    {
+        PadPicker pk;bool on[4]{true,true,false,false};XINPUT_GAMEPAD p[4]{};
+        p[0].sThumbLX=3000;                                   // idle pad with a little drift
+        assert(pk.pick(on,p)==0);
+        p[1].wButtons=XINPUT_GAMEPAD_DPAD_DOWN;assert(pk.pick(on,p)==1);
+        p[1].wButtons=0;assert(pk.pick(on,p)==1);             // stays while nothing is touched
+        p[1].wButtons=XINPUT_GAMEPAD_A;p[0].wButtons=XINPUT_GAMEPAD_B;assert(pk.pick(on,p)==1);
+        p[1].wButtons=0;assert(pk.pick(on,p)==0);
+        p[0]={};on[0]=false;assert(pk.pick(on,p)==1);on[1]=false;assert(pk.pick(on,p)==-1);
+    }
+    puts("PASS: two controllers, the one in use is followed");
     vhInit=initHash;vhPush=pushArg;vhCall=respond;
     FlightSession vehicle{};DroneSample sample{};sample.stamp=400;
     vehicle.drive(sample);assert(!requests&&!sample.driving);

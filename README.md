@@ -1,4 +1,4 @@
-# DroneLock 1.1.0
+# DroneLock 1.1.1
 ## Freecam, Follow Drone, Camera Lock
 
 A camera mod for single-player GTA VI. Fly a free camera, let it travel with you like a drone, then lock the shot and keep playing while the camera holds its place beside you, your car or your aircraft. Or leave the camera standing where it is and walk into your own shot.
@@ -84,6 +84,7 @@ On Windows, run `build.cmd` in an x64 Native Tools prompt of Visual Studio (MSVC
 
 ### Changes
 
+- **1.1.1:** With more than one controller connected, the drone follows the one you are using.
 - **1.1.0:** D-pad Down + B turns follow off, so a locked camera stays where it is while you move. D-pad Down + R3 exits, and B no longer does. The prompts on the right show all of it.
 - **1.0.1:** Follow Drone starts with D-pad Down + R3 instead of X, so the game's own camera choices on D-pad Down stay available. Under a parachute the sticks no longer steer while you frame the shot, and B no longer cuts it loose. New setting `StartButton`.
 - **1.0.0:** first public release.
