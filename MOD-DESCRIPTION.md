@@ -1,4 +1,4 @@
-# DroneLock 1.2.0 | Freecam, Follow Drone, Camera Lock
+# DroneLock 1.2.1 | Freecam, Follow Drone, Camera Lock
 
 ## Short (viper-mods.com, under 386 characters)
 
@@ -32,6 +32,9 @@ On Tequila, F3 is also the key for Neural Rendering. Change one of the two: in T
 To uninstall: close the game and delete DroneLock.asi and DroneLock.ini from the plugins folder.
 
 ## Changelog
+
+1.2.1
+- The game's cinematic camera button works again after Follow Drone was used in a car. Before, it stayed blocked until the next start.
 
 1.2.0
 - Freecam: move with W A S D, E and Q for up and down, Shift fast, Ctrl slow, mouse wheel for speed, R and F zoom. The numpad still works.

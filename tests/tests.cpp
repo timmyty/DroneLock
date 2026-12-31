@@ -1,6 +1,6 @@
 #include "../src/DroneLock.cpp"
 #include <cassert>
-static uint64_t current,args[8],result[4];static unsigned argcalls,requests,clears,cinemaChanges;
+static uint64_t current,args[8],result[4];static unsigned argcalls,requests,clears,cinemaChanges,cinemaHandedBack;
 static bool allowed,driving;static unsigned off[128];static int offs;
 static bool isOff(const char* n){for(int i=0;i<offs;i++)if(off[i]==actionId(n))return true;return false;}
 void initHash(uint64_t h){current=h;argcalls=0;}
@@ -14,7 +14,9 @@ uint64_t* respond(){
     case 0xF863094301664992ull:assert(args[0]==0&&args[2]==1&&offs<128);off[offs++]=unsigned(args[1]);break;
     case 0x6BE770A989A03770ull:requests++;break;
     case 0xCC6B9B7C4603EBF7ull:clears++;break;
-    case 0xD505EC79F6B13A40ull:cinemaChanges++;break;
+    // Off is how missions block the cinematic button, so this mod must never send it.
+    case 0xD505EC79F6B13A40ull:assert(args[0]==1);cinemaChanges++;break;
+    case 0x2FD87D99797956E1ull:assert(args[0]==0);cinemaHandedBack++;break;
     }
     return result;
 }
@@ -102,8 +104,9 @@ int main(){
     vehicle.drive(sample);assert(!requests&&!sample.driving);
     allowed=true;vehicle.drive(sample);vehicle.drive(sample);assert(requests==1);
     driving=true;vehicle.drive(sample);assert(sample.driving);
-    vehicle.finish();assert(clears==1&&cinemaChanges==2);
-    FlightSession prior{};prior.drive(sample);prior.finish();assert(clears==1&&requests==1&&cinemaChanges==2);
+    vehicle.finish();assert(clears==1&&cinemaChanges==1&&cinemaHandedBack==1);
+    FlightSession prior{};prior.drive(sample);prior.finish();assert(clears==1&&requests==1&&cinemaChanges==1&&cinemaHandedBack==1);
+    puts("PASS: the cinematic button is the player's again after Follow Drone");
     puts("PASS: vehicle request, eligibility, cleanup, pre-existing Auto Drive");
     assert(actionId("input_jump")==0xd9d0e1c0u);
     assert(actionId("input_parachute_turn_lr")==0x8ec920bfu&&actionId("input_cinematic_cam")==0x620a6c5eu);

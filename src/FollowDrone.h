@@ -256,7 +256,9 @@ struct FlightSession {
             invokeDrone(0xCC6B9B7C4603EBF7ull);
         }
         if(ownCam){
-            invokeDrone(0xD505EC79F6B13A40ull,0,0);
+            // Setting the cinematic camera to "off" makes the game ignore its cinematic button until the
+            // next start: missions use that to block it. This hands the choice back to the player.
+            invokeDrone(0x2FD87D99797956E1ull,0);
             invokeDrone(0x3D071693B6654C41ull,0);
             if(enteredCinema)invokeDrone(0x2C3F3E766539A5C9ull);
         }
