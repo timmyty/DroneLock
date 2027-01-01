@@ -1,4 +1,4 @@
-# DroneLock 1.2.1 | Freecam, Follow Drone, Camera Lock
+# DroneLock 1.2.2 | Freecam, Follow Drone, Camera Lock
 
 ## Short (viper-mods.com, under 386 characters)
 
@@ -32,6 +32,10 @@ On Tequila, F3 is also the key for Neural Rendering. Change one of the two: in T
 To uninstall: close the game and delete DroneLock.asi and DroneLock.ini from the plugins folder.
 
 ## Changelog
+
+1.2.2
+- Follow Drone starts exactly from the view you had, also from the cinematic camera, with the same zoom. Before, starting it in a car could jump to another shot.
+- Freecam (F3) keeps the tilt of the shot it starts from. X or D-pad Up levels it.
 
 1.2.1
 - The game's cinematic camera button works again after Follow Drone was used in a car. Before, it stayed blocked until the next start.

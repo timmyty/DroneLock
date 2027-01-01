@@ -11,6 +11,9 @@ struct DroneSample {
     Vec4 target{};
     float strafe=0,forward=0,lift=0,pan=0,tilt=0,speed=1,zoom=0;
     bool aiming=false;   // the game's own aiming camera is on: gun or binoculars
+    // When D-pad Down went down and when the start button did, in performance counts, and where the player was.
+    LONGLONG heldAt=0,pressedAt=0;
+    Vec4 heldTarget{},pressedTarget{};
 };
 // A mod that draws its own sight in a vehicle can say so in this process variable, as the tick count
 // it is valid until. Nothing has to be installed for it: without the variable this is simply false.
@@ -460,6 +463,8 @@ void droneTick(){
     static DroneChord keys;
     static Clarity clarity;
     static ULONGLONG menuAt=0;
+    static LONGLONG heldAt=0,pressedAt=0;static Vec4 heldTarget{},pressedTarget{};static bool heldPlace=false;
+    LARGE_INTEGER counts;QueryPerformanceCounter(&counts);
     DroneSample v{};auto now=v.stamp=GetTickCount64();
     bool focus=gameFocused();
     auto pad=controllerActive(focus)?flightPad(now):XINPUT_GAMEPAD{};
@@ -479,7 +484,7 @@ void droneTick(){
     if(session.flying&&esc&&!escape&&!resumed)event=-1;
     escape=esc;
     if(resumed&&session.flying)logf("Follow Drone resumed after the map or a menu, shot kept");
-    if(!menu)menuAt=0;else if(!menuAt){menuAt=now;loadPromptPlace();}
+    if(!menu){menuAt=0;heldAt=0;}else if(!menuAt){menuAt=now;heldAt=counts.QuadPart;heldPlace=false;loadPromptPlace();}
     bool cancel=abortFlight.exchange(false)||otherCamera.load()||showerStart.load()!=0;
     static ULONGLONG settle=0;
     if(!menu&&!session.flying&&!clarity.active&&now>=settle)return;
@@ -491,6 +496,7 @@ void droneTick(){
         if(pos)memcpy(&v.target,pos,12);
         if(!pos||!finite3(v.target)||dot3(v.target,v.target)<.01f)cancel=true;
     }
+    if(!cancel&&heldAt&&!heldPlace){heldTarget=v.target;heldPlace=true;}
     if(!cancel&&(session.flying||event==1))v.car=flagDrone(0xE2DA35F466854298ull,a,b,0,0,1);
     if(session.flying&&session.vehicle!=v.car&&session.locked){
         session.releaseDrive();session.vehicle=v.car;session.manual=true;
@@ -499,6 +505,7 @@ void droneTick(){
     else if(!cancel&&event==1){
         session.changedAt=session.start=session.nextReport=now;session.flying=true;session.vehicle=v.car;session.id++;
         session.player=a;session.playerHi=b;
+        pressedAt=counts.QuadPart;pressedTarget=v.target;
         logf("Follow Drone enter car=%d player=%.1f %.1f %.1f",v.car,v.target.x,v.target.y,v.target.z);
     }
     if(session.flying&&event==2)session.setLock(!session.locked,now);
@@ -507,6 +514,7 @@ void droneTick(){
         logf("Follow Drone follow=%d",!session.fixed);
     }
     v.active=session.flying;v.started=session.changedAt;v.id=session.id;v.locked=session.locked;v.fixed=session.fixed;
+    v.heldAt=heldPlace?heldAt:0;v.heldTarget=heldTarget;v.pressedAt=pressedAt;v.pressedTarget=pressedTarget;
     v.menu=!cancel&&menu&&now-menuAt>=160;
     bool cinema=clarity.active&&!v.active&&!menu&&!cancel&&flagDrone(0xCE552407408387F8ull);
     clarity.step(menu&&!cancel,!cancel&&(menu||v.active||cinema),now);
@@ -573,6 +581,53 @@ void droneTick(){
     }
     sendSample(v);
 }
+// The drone takes over the picture that was on screen when it was asked for. By the first frame after the press the
+// game can already show another one: holding D-pad Down may swap the cinematic shot, and starting in a car turns the
+// cinematic camera on. So the last frames are kept, and the one from before is handed over.
+struct EntryView {
+    struct Shot { CamFrame frame{};LONGLONG at=0; };
+    Shot ring[32];unsigned next=0,count=0;
+    Shot held;LONGLONG heldAt=0;bool have=false,cut=false;
+    static Vec4 world(const CamFrame& f){short t[2];memcpy(t,&f.pos.w,4);return {f.pos.x+32.f*t[0],f.pos.y+32.f*t[1],f.pos.z,0};}
+    static bool cutBetween(const CamFrame& a,const CamFrame& b){
+        const Vec4 p=world(a),q=world(b),d{p.x-q.x,p.y-q.y,p.z-q.z,0};
+        return dot3(d,d)>9.f||dot3(a.fwd,b.fwd)<.94f;      // 3 m or 20 degrees in one frame is another shot
+    }
+    const Shot* before(LONGLONG t)const{
+        for(unsigned i=1;i<=count;i++){const Shot& s=ring[(next+32-i)%32];if(s.at<t)return &s;}
+        return nullptr;
+    }
+    void see(const CamFrame& f,LONGLONG now,const DroneSample& v){
+        const LONGLONG soon=g_freq.QuadPart/2;             // later than this the game changed shots by itself
+        if(v.heldAt!=heldAt){
+            heldAt=v.heldAt;have=cut=false;
+            if(const Shot* s=heldAt?before(heldAt):nullptr){
+                held=*s;have=true;
+                // Frames that came in before the script told us.
+                const Shot* last=s;
+                for(unsigned i=count;i>=1;i--){const Shot& x=ring[(next+32-i)%32];if(x.at>last->at){cut|=cutBetween(last->frame,x.frame);last=&x;}}
+            }
+        }
+        if(have&&!cut&&count&&now-heldAt<soon)cut=cutBetween(ring[(next+31)%32].frame,f);
+        ring[next]={f,now};next=(next+1)%32;if(count<32)count++;
+    }
+    // Puts the picture from before into f, as far from the player as it was then.
+    bool start(CamFrame& f,const DroneSample& v){
+        if(!v.pressedAt)return false;
+        const Shot* s=before(v.pressedAt);Vec4 from=v.pressedTarget;
+        const bool swapped=have&&cut&&heldAt==v.heldAt;
+        if(swapped){s=&held;from=v.heldTarget;}
+        if(!s||!finite3(s->frame.pos)||!finite3(s->frame.fwd)||!finite3(from))return false;
+        if(!swapped&&v.pressedAt-s->at>g_freq.QuadPart/4)return false;      // too old to be what was on screen
+        const Vec4 p=world(s->frame),d{p.x-from.x,p.y-from.y,p.z-from.z,0};
+        if(dot3(d,d)>300.f*300.f)return false;
+        const Vec4 now=world(f);const Vec4 to{v.target.x+d.x,v.target.y+d.y,v.target.z+d.z,0},m{to.x-now.x,to.y-now.y,to.z-now.z,0};
+        f.pos.x+=m.x;f.pos.y+=m.y;f.pos.z+=m.z;            // the tile stays this frame's own
+        memcpy(&f.right,&s->frame.right,12);memcpy(&f.fwd,&s->frame.fwd,12);memcpy(&f.up,&s->frame.up,12);f.fov=s->frame.fov;
+        logf("Follow Drone: starts from the view before %s, %.1f m from the game's new one",swapped?"D-pad Down":"the press",sqrtf(dot3(m,m)));
+        return true;
+    }
+};
 struct FlyingCamera {
     unsigned id=0;
     Vec4 offset{},velocity{};
@@ -681,7 +736,9 @@ struct FlyingCamera {
             if(!finite3(offset)||dot3(offset,offset)>300.f*300.f)
                 offset={-5*f.fwd.x,-5*f.fwd.y,2,0};
             logf("Follow Drone start: camera %.1f m away, %s",sqrtf(dot3(offset,offset)),have?"on the aircraft":"on the player");
-            fov=std::isfinite(f.fov)?fmaxf(20,fminf(f.fov,100)):55;
+            fov=std::isfinite(f.fov)?fmaxf(3,fminf(f.fov,120)):55;       // long lenses of the cinematic camera too
+            Vec4 r{},fw{},u{};basis(yaw,pitch,r,fw,u,signR,signU);       // and its tilt, which then levels out
+            roll=atan2f(dot3(f.right,u),dot3(f.right,r));if(fabsf(roll)<.002f)roll=0;
         }
         // Cars and characters: rotate the boom and the lens by the same heading delta.
         // Aircraft are bolted to the airframe, with this as the fallback.
@@ -719,10 +776,11 @@ struct FlyingCamera {
         ease(offset.y,velocity.y,v.forward*f.fwd.y+v.strafe*f.right.y);
         ease(offset.z,velocity.z,v.forward*f.fwd.z+v.lift);
         f.pos.x=anchor.x+offset.x;f.pos.y=anchor.y+offset.y;f.pos.z=anchor.z+offset.z;
-        f.fov=fov=fmaxf(12,fminf(110,fov+v.zoom*dt*40));
+        f.fov=fov=fmaxf(fminf(12,fov),fminf(fmaxf(110,fov),fov+v.zoom*dt*40));
     }
 };
-bool droneFrame(CamFrame* f,float dt,ULONGLONG now,bool shower,bool focus){
+bool droneFrame(CamFrame* f,float dt,ULONGLONG now,bool shower,bool focus,LONGLONG counts=0){
+    static EntryView entryView;
     static FlyingCamera flight;
     static ULONGLONG exitAt=0;
     static CamFrame last;
@@ -731,12 +789,15 @@ bool droneFrame(CamFrame* f,float dt,ULONGLONG now,bool shower,bool focus){
     auto v=receiveSample();
     otherCamera.store(g_on||shower);
     if(shower||g_on){flight.id=0;exitAt=0;return false;}
+    if(!counts){LARGE_INTEGER q;QueryPerformanceCounter(&q);counts=q.QuadPart;}
+    if(!flight.id||flight.id!=v.id)entryView.see(*f,counts,v);
     if(v.active&&(now<=v.stamp||now-v.stamp<400)){
         padUntil.store(v.locked?0:now+400);
         if(focus&&down(g_keys.toggle))abortFlight=true;
         exitAt=0;stalled=false;
         static StepAside aside;
         if(aside.step(v.locked&&flight.id==v.id,v.aiming||sightInUse(now),now)){last=*f;return true;}
+        if(flight.id!=v.id)entryView.start(*f,v);
         flight.step(*f,v,dt);last=*f;
         return true;
     }

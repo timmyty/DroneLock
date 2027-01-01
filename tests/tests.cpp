@@ -329,6 +329,38 @@ int main(){
         q.active=false;sendSample(q);auto a5=cam();droneFrame(&a5,.016f,q.stamp+10,false,true);
         auto a6=cam();assert(!droneFrame(&a6,.016f,q.stamp+2000,false,true));
     }
+    {   // Starting takes over the picture from before the press, whatever the game shows by then.
+        g_freq.QuadPart=1000;lastTick=0;
+        auto at=[](float wx,float wy,float z,Vec4 fwd,Vec4 right,Vec4 up,float fov){CamFrame c{};short k[2]={short(floorf(wx/32)),short(floorf(wy/32))};
+            c.pos={wx-32*k[0],wy-32*k[1],z,0};memcpy(&c.pos.w,k,4);c.fwd=fwd;c.right=right;c.up=up;c.fov=fov;return c;};
+        const Vec4 N{0,1,0,0},E{1,0,0,0},W{-1,0,0,0},U{0,0,1,0},S{0,-1,0,0};
+        auto chase=[&](float y){return at(100,y-7,12,N,E,U,50);};
+        auto cine=[&](float y){const float a=.2f;return at(140,y+10,11,W,{0,cosf(a),sinf(a),0},{0,-sinf(a),cosf(a),0},9);};   // far off, long lens, tilted
+        auto same=[&](const CamFrame& a,const CamFrame& b){auto p=EntryView::world(a),q=EntryView::world(b);
+            return fabsf(p.x-q.x)<.02f&&fabsf(p.y-q.y)<.02f&&fabsf(p.z-q.z)<.02f&&dot3(a.fwd,b.fwd)>.9999f&&dot3(a.right,b.right)>.9999f&&fabsf(a.fov-b.fov)<.01f;};
+        ULONGLONG ms=GetTickCount64()+100000;LONGLONG t=5000;float y=200;static unsigned id=900;
+        auto idle=[&](auto shot,int n,DroneSample v){for(int i=0;i<n;i++){y+=.3f;auto c=shot(y);const auto was=c;assert(!droneFrame(&c,.016f,ms,false,true,t+=16));assert(same(c,was));}};
+        auto run=[&](auto before,auto held,auto after,bool wantHeld){
+            DroneSample v{};v.stamp=ms;sendSample(v);idle(before,40,v);
+            v.heldAt=t+1;v.heldTarget={100,y,10,0};v.menu=true;
+            idle(held,2,v);sendSample(v);idle(held,20,v);                            // the script's word comes two frames late
+            v.pressedAt=t+1;v.pressedTarget={100,y,10,0};auto want=wantHeld?before(y):held(y);
+            v.active=true;v.id=++id;y+=.3f;v.target={100,y,10,0};want.pos.y+=.3f;sendSample(v);
+            auto c=after(y);assert(droneFrame(&c,.0001f,ms,false,true,t+=16));assert(same(c,want));
+            v.zoom=1;sendSample(v);auto d=after(y);assert(droneFrame(&d,.0001f,ms,false,true,t+=16)&&fabsf(d.fov-want.fov)<.02f);    // no jump in zoom
+            v={};v.stamp=ms;sendSample(v);auto e=before(y);droneFrame(&e,.016f,ms,false,true,t+=16);auto g=before(y);assert(!droneFrame(&g,.016f,ms+=3000,false,true,t+=3000));};
+        run(cine,cine,cine,false);                       // from the cinematic camera
+        run(chase,chase,cine,false);                     // starting turned the cinematic camera on
+        run(cine,chase,chase,true);                      // D-pad Down already dropped out of it
+        run(chase,chase,chase,false);
+        {   // The game cuts to its next shot on its own, long after D-pad Down: that one counts.
+            DroneSample v{};v.stamp=ms;sendSample(v);idle(chase,40,v);v.heldAt=t+1;v.heldTarget={100,y,10,0};v.menu=true;sendSample(v);
+            idle(chase,60,v);idle(cine,20,v);v.pressedAt=t+1;v.pressedTarget=v.target={100,y,10,0};v.active=true;v.id=++id;sendSample(v);
+            auto c=cine(y);const auto want=c;assert(droneFrame(&c,.0001f,ms,false,true,t+=16)&&same(c,want));
+            v={};v.stamp=ms;sendSample(v);auto e=chase(y);droneFrame(&e,.016f,ms,false,true,t+=16);auto g=chase(y);assert(!droneFrame(&g,.016f,ms+3000,false,true,t+=3000));
+        }
+        puts("PASS: the drone starts from the picture on screen, cinematic or not, with its tilt and zoom");
+    }
     {   // B or A still held as the map closes belongs to the map; the next press counts.
         DroneChord m;m.absorb();
         assert(!m.edge(false,false,true,true));assert(!m.edge(false,false,false,true));assert(m.edge(true,true,false,true)==-1);

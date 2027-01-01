@@ -1,4 +1,4 @@
-# DroneLock 1.2.1
+# DroneLock 1.2.2
 ## Freecam, Follow Drone, Camera Lock
 
 A camera mod for single-player GTA VI. Fly a free camera, let it travel with you like a drone, then lock the shot and keep playing while the camera holds its place beside you, your car or your aircraft. Or leave the camera standing where it is and walk into your own shot.
@@ -15,7 +15,7 @@ On Tequila, F3 is also the key for Neural Rendering. Change one of the two: in T
 
 ### Follow Drone (controller)
 
-Hold **D-pad Down** and press **R3** to start. The camera moves with you and keeps your framing while time runs on.
+Hold **D-pad Down** and press **R3** to start. It starts from the picture on your screen, the cinematic camera included. The camera moves with you and keeps your framing while time runs on.
 
 | Control | Action |
 | --- | --- |
@@ -92,6 +92,7 @@ On Windows, run `build.cmd` in an x64 Native Tools prompt of Visual Studio (MSVC
 
 ### Changes
 
+- **1.2.2:** Follow Drone starts exactly from the view you had, also from the cinematic camera, with the same zoom. Before, starting it in a car could jump to another shot. Freecam (F3) keeps the tilt of the shot as well.
 - **1.2.1:** The game's cinematic camera button works again after Follow Drone was used in a car. Before, it stayed blocked until the next start.
 - **1.2.0:** Freecam works with WASD, E and Q, Shift, Ctrl and the mouse wheel as well as the numpad, and with more controllers. Up to four keys per action. Changes to `DroneLock.ini` work while you play, unknown key names are reported in the log, and all F-keys can be used. Settings are now found when VISE runs plugins from its `.vise-hot` folder. Tequila support.
 - **1.1.1:** With more than one controller connected, the drone follows the one you are using.

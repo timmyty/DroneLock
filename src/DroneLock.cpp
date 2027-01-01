@@ -1038,7 +1038,15 @@ void update(CamFrame* f) {
         if(g_on && !autoShower && g_exitBlendMs>0) blendOutAt=GetTickCount64();
         g_on=!g_on; autoShower=g_on && session; followOpening=false;
         g_velX=g_velY=g_velZ=0;
-        if(g_on) {startView(f,!session && g_pauseTime);if(autoShower) recenterOrbit();}
+        if(g_on) {
+            startView(f,!session && g_pauseTime);
+            if(autoShower) recenterOrbit();
+            else {   // keep the tilt the game's shot had; X or D-pad Up levels it
+                Vec4 r{},fw{},u{};basis(g_yaw,g_pitch,r,fw,u,g_kr,g_ku);
+                g_roll=atan2f(dot3(f->right,u),dot3(f->right,r));
+                if(!std::isfinite(g_roll)||fabsf(g_roll)<.002f) g_roll=0;
+            }
+        }
         logf("freecam %s",g_on?"on":"off");
     }
     // Keep the opening framing until the first deliberate input. Holding Ctrl
@@ -1344,7 +1352,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void*) {
         g_log = _wfopen(logPath, L"w");
         loadIni();
         QueryPerformanceFrequency(&g_freq);
-        logf("DroneLock 1.2.1 for VISE loaded, waiting for the title");
+        logf("DroneLock 1.2.2 for VISE loaded, waiting for the title");
         if (HANDLE t = CreateThread(nullptr, 0, waitForTitle, nullptr, 0, nullptr)) CloseHandle(t);
         if (HANDLE t = CreateThread(nullptr, 0, watchIni, nullptr, 0, nullptr)) CloseHandle(t);
         installGamePad();
@@ -1362,10 +1370,10 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void*) {
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     if (!vise_host_compatible(host)) return VISE_ERR_ABI_MISMATCH;
     if (!info) return VISE_ERR_INVALID_ARG;
-    *info = {sizeof(*info), VISE_ABI_MAJOR, VISE_ABI_MINOR, viseshim::view("DroneLock"), viseshim::view("1.2.1"), viseshim::view("timmyty")};
+    *info = {sizeof(*info), VISE_ABI_MAJOR, VISE_ABI_MINOR, viseshim::view("DroneLock"), viseshim::view("1.2.2"), viseshim::view("timmyty")};
     viseshim::host = host; viseshim::hostReady = true;
     bool hasHud=host->register_hud && host->unregister_hud && host->register_hud(host->ctx,droneHud,nullptr,&droneHudId)==VISE_OK;
-    viseshim::log(hasHud?"DroneLock 1.2.1 ready with HUD":"DroneLock 1.2.1 ready without HUD");
+    viseshim::log(hasHud?"DroneLock 1.2.2 ready with HUD":"DroneLock 1.2.2 ready without HUD");
     return VISE_OK;
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
