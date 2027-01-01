@@ -9,7 +9,8 @@ struct DroneSample {
     unsigned id=0;
     ULONGLONG stamp=0,started=0;
     Vec4 target{};
-    float strafe=0,forward=0,lift=0,pan=0,tilt=0,speed=1,zoom=0;
+    float strafe=0,forward=0,lift=0,pan=0,tilt=0,speed=1,zoom=0,bank=0;
+    bool level=false;    // both bumpers, or the reset key: straighten the horizon
     bool aiming=false;   // the game's own aiming camera is on: gun or binoculars
     // When D-pad Down went down and when the start button did, in performance counts, and where the player was.
     LONGLONG heldAt=0,pressedAt=0;
@@ -129,6 +130,23 @@ float bumperYaw(WORD buttons,float stick){
     int right=(buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
     return left||right ? .62f*(right-left) : stick;
 }
+// R3 alone switches LB and RB between turning and tilting the horizon, both together straighten it.
+// With D-pad Down R3 starts and ends the drone, so that press does not count, nor one still held from it.
+struct Bumpers {
+    bool tilts=false,last=true;ULONGLONG noteUntil=0;
+    static constexpr WORD both=XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER;
+    void begin(){tilts=false;last=true;noteUntil=0;}
+    void step(WORD b,ULONGLONG now){
+        const bool r3=(b&XINPUT_GAMEPAD_RIGHT_THUMB)!=0;
+        if(r3&&!last&&!(b&XINPUT_GAMEPAD_DPAD_DOWN)){tilts=!tilts;noteUntil=now+2500;logf("LB / RB: %s",tilts?"roll":"turn");}
+        last=r3;
+    }
+    WORD turning(WORD b)const{return tilts?WORD(b&~both):b;}
+    float bank(WORD b)const{return !tilts||(b&both)==both?0.f:(b&XINPUT_GAMEPAD_RIGHT_SHOULDER?-1.f:b&XINPUT_GAMEPAD_LEFT_SHOULDER?1.f:0.f);}
+    static bool level(WORD b){return (b&both)==both;}
+};
+std::atomic<ULONGLONG> bumperNote{0};std::atomic<bool> bumperTilts{false};    // for the screen
+void showBumpers(const Bumpers& b){bumperTilts=b.tilts;bumperNote=b.noteUntil;}
 struct DroneChord {
     bool lastX=false,lastB=false,lastA=false;
     int edge(bool menu,bool x,bool b,bool active,bool a=false,bool locked=false){
@@ -179,6 +197,7 @@ void reserveFlightControls(){
         AX(veh_fly_throttle_up),AX(veh_fly_throttle_down),AX(veh_fly_attack),AX(veh_attack2),
         AX(veh_car_attack2),AX(veh_car_handbrake),AX(veh_car_select_next_weapon),
         AX(veh_select_next_weapon),AX(veh_boat_attack),AX(veh_boat_aim),
+        AX(look_behind),AX(veh_look_behind),
         // Opening the parachute stays possible, everything else about it waits.
         AX(parachute_turn_lr),AX(parachute_turn_left_only),AX(parachute_turn_right_only),
         AX(parachute_pitch_ud),AX(parachute_pitch_up_only),AX(parachute_pitch_down_only),
@@ -470,6 +489,7 @@ void droneTick(){
     auto pad=controllerActive(focus)?flightPad(now):XINPUT_GAMEPAD{};
     auto btn=[&](WORD mask){return (pad.wButtons&mask)!=0;};
     if(session.flying)exitChordUntil.store(now+400);
+    static Bumpers bumpers;
     AcquireSRWLockExclusive(&manualLock);manualState=pad;ReleaseSRWLockExclusive(&manualLock);
     if(manualPad.load() && now<padUntil.load()){reserveFlightControls();reserveFreecamControls();}
     bool menu=btn(XINPUT_GAMEPAD_DPAD_DOWN)||(focus&&down(VK_DOWN));
@@ -506,6 +526,7 @@ void droneTick(){
         session.changedAt=session.start=session.nextReport=now;session.flying=true;session.vehicle=v.car;session.id++;
         session.player=a;session.playerHi=b;
         pressedAt=counts.QuadPart;pressedTarget=v.target;
+        bumpers.begin();showBumpers(bumpers);
         logf("Follow Drone enter car=%d player=%.1f %.1f %.1f",v.car,v.target.x,v.target.y,v.target.z);
     }
     if(session.flying&&event==2)session.setLock(!session.locked,now);
@@ -566,7 +587,9 @@ void droneTick(){
         }
         if(v.locked){v.aiming=flagDrone(0x46F61F889670BA90ull);sendSample(v);return;}
         v.strafe=axis(pad.sThumbLX);v.forward=axis(pad.sThumbLY);
-        v.pan=bumperYaw(pad.wButtons,axis(pad.sThumbRX));v.tilt=axis(pad.sThumbRY);
+        bumpers.step(pad.wButtons,now);showBumpers(bumpers);
+        v.bank=bumpers.bank(pad.wButtons);v.level=Bumpers::level(pad.wButtons);
+        v.pan=bumperYaw(bumpers.turning(pad.wButtons),axis(pad.sThumbRX));v.tilt=axis(pad.sThumbRY);
         v.lift=(int(pad.bRightTrigger)-int(pad.bLeftTrigger))/255.f;
         if(fabsf(v.lift)<.09f)v.lift=0;
 
@@ -577,6 +600,7 @@ void droneTick(){
             add(v.forward,pair(g_keys.fwd,g_keys.back));add(v.strafe,pair(g_keys.right,g_keys.left));
             add(v.lift,pair(g_keys.up,g_keys.down));add(v.pan,pair('L','J'));add(v.tilt,pair('I','K'));
             add(v.zoom,pair(g_keys.zoomOut,g_keys.zoomIn));   // more is a wider view
+            add(v.bank,pair(g_keys.rollRight,g_keys.rollLeft));v.level|=down(g_keys.reset);
         }
     }
     sendSample(v);
@@ -636,7 +660,8 @@ struct FlyingCamera {
     bool tracking=false;
     uintptr_t mount=0;       // aircraft the shot is bolted to, 0 = heading follow
     Vec4 seat{},look{},side{},top{};  // camera position and axes in the aircraft's own axes
-    float roll=0;            // horizon tilt, eased out after unlocking
+    float roll=0;            // horizon tilt, eased to the one asked for
+    float bank=0;            // tilt set with the bumpers or keys
     static Vec4 into(const Rig& g,const Vec4& v){return {dot3(v,g.right),dot3(v,g.fwd),dot3(v,g.up),0};}
     static Vec4 outOf(const Rig& g,const Vec4& v){
         return {v.x*g.right.x+v.y*g.fwd.x+v.z*g.up.x,v.x*g.right.y+v.y*g.fwd.y+v.z*g.up.y,
@@ -724,9 +749,14 @@ struct FlyingCamera {
         fromPlayer={f.pos.x-player.x,f.pos.y-player.y,f.pos.z-player.z,0};
         shown={v.target.x+fromPlayer.x,v.target.y+fromPlayer.y,v.target.z+fromPlayer.z,0};
     }
+    void settle(float dt){
+        float off=remainderf(roll-bank,6.2831853f)*expf(-6*dt);
+        if(fabsf(off)<.0005f)off=0;
+        roll=bank+off;
+    }
     void move(CamFrame& f,const DroneSample& v,float dt,const Vec4& anchor,bool have,const Rig& g){
         if(id!=v.id){
-            id=v.id;velocity={};pan=tilt=roll=0;tracking=false;mount=0;
+            id=v.id;velocity={};pan=tilt=roll=bank=0;tracking=false;mount=0;
             yaw=atan2f(f.fwd.y,f.fwd.x);pitch=asinf(fminf(.999f,fmaxf(-.999f,f.fwd.z)));
             signR=f.fwd.y*f.right.x-f.fwd.x*f.right.y<0?-1.f:1.f;
             signU=f.up.z<0?-1.f:1.f;turn=-signR;
@@ -745,8 +775,7 @@ struct FlyingCamera {
         if(v.locked){
             velocity={};pan=tilt=0;
             if(bolted(f,v,anchor,have,g)){tracking=false;return;}
-            if(!v.fixed)roll*=expf(-6*dt);
-            if(fabsf(roll)<.0005f)roll=0;
+            if(!v.fixed)settle(dt);
             if(tracking&&v.headingValid){
                 float delta=remainderf(v.heading-previousHeading,6.2831853f);
                 float c=cosf(delta),sn=sinf(delta);
@@ -761,7 +790,9 @@ struct FlyingCamera {
             return;
         }
         tracking=false;mount=0;
-        roll*=expf(-6*dt);if(fabsf(roll)<.0005f)roll=0;
+        if(v.level)bank=0;
+        else if(v.bank!=0){const float by=v.bank*g_rollRate*.017453293f*dt;bank=remainderf(bank+by,6.2831853f);roll=remainderf(roll+by,6.2831853f);}
+        settle(dt);
         float k=1-expf(-14*dt);
         pan+=(v.pan-pan)*k;tilt+=(v.tilt-tilt)*k;
         yaw=remainderf(yaw+turn*pan*dt*2.5f,6.2831853f);
@@ -834,6 +865,7 @@ void VISE_CALL droneHud(void*,const vise_draw_api_v1* d){
         const float w=d->viewport_width,h=d->viewport_height,s=fminf(h/1080.f,w/1600.f);
         if(s<=0)return;
         const float x=w*.955f,y=h*.923f;
+        if(GetTickCount64()<bumperNote.load())d->draw_text(d->ctx,x-8*s,y-50*s,viseshim::view(bumperTilts.load()?"LB / RB: ROLL":"LB / RB: TURN"),1.0f*s,1,1,1,1,VISE_TEXT_ALIGN_RIGHT);
         const bool paused=g_pauseWanted.load();
         char key[16]="F2";
         const int vk=g_keys.pause.vk[0];
@@ -848,16 +880,19 @@ void VISE_CALL droneHud(void*,const vise_draw_api_v1* d){
     }
     auto v=receiveSample();const auto now=GetTickCount64();
     if(!d||!d->draw_rect||!d->draw_text||(now>v.stamp&&now-v.stamp>400)||(!v.menu&&!v.active))return;
+    const bool bumper=v.active&&!v.locked&&now<bumperNote.load();
     bool help=v.menu||now<v.started+4000;
     bool warn=v.active&&v.car&&!v.air&&!v.driving&&!v.locked;
-    if(!help&&!warn)return;
+    if(!help&&!warn&&!bumper)return;
     const float w=d->viewport_width,h=d->viewport_height,s=fminf(h/1080.f,w/1600.f);
     if(s<=0)return;
     const float x=w*promptRight.load(),y=h*promptBottom.load();
+    if(bumper&&!help&&!warn)d->draw_text(d->ctx,x-8*s,y-10*s,viseshim::view(bumperTilts.load()?"LB / RB: ROLL":"LB / RB: TURN"),1.0f*s,1,1,1,1,VISE_TEXT_ALIGN_RIGHT);
+    if(!help&&!warn)return;
     // One prompt per row, laid out like the game's own: words, then the buttons.
-    auto row=[&](float cy,const char* text,const char* face,float r,float g,float b){
-        const bool chord=v.active;
-        const float width=(chord?250.f:158.f)*s;
+    auto row=[&](float cy,const char* text,const char* face,float r,float g,float b,bool alone=false){
+        const bool chord=v.active&&!alone;          // alone: the button works without D-pad Down
+        const float width=(v.active?250.f:158.f)*s;
         d->draw_rect(d->ctx,x-width,cy-18*s,width,36*s,.02f,.035f,.045f,.82f,6*s);
         d->draw_rect(d->ctx,x-32*s,cy-13*s,26*s,26*s,r,g,b,1,13*s);
         d->draw_text(d->ctx,x-19*s,cy-10*s,viseshim::view(face),1.15f*s,.035f,.05f,.07f,1,VISE_TEXT_ALIGN_CENTER);
@@ -878,8 +913,9 @@ void VISE_CALL droneHud(void*,const vise_draw_api_v1* d){
     if(!v.active){startRow("FREECAM");return;}
     const char* state=v.fixed?(v.locked?"CAMERA FIXED":"FREECAM, FIXED"):v.locked?(v.air||!v.car?"CAMERA LOCKED":v.driving?"LOCKED, AUTO DRIVE":"LOCKED, MANUAL"):
         warn?"AUTO DRIVE OFF":v.driving?"AUTO DRIVE":"FREECAM";
-    d->draw_text(d->ctx,x-8*s,y-(v.locked?134:92)*s,viseshim::view(state),1.0f*s,1,warn?.78f:1.f,warn?.35f:1.f,1,VISE_TEXT_ALIGN_RIGHT);
-    row(y-(v.locked?84:42)*s,v.locked?"UNLOCK":"LOCK","A",.55f,.85f,.45f);
+    d->draw_text(d->ctx,x-8*s,y-134*s,viseshim::view(state),1.0f*s,1,warn?.78f:1.f,warn?.35f:1.f,1,VISE_TEXT_ALIGN_RIGHT);
+    row(y-84*s,v.locked?"UNLOCK":"LOCK","A",.55f,.85f,.45f);
     if(v.locked)row(y-42*s,v.fixed?"FOLLOW ON":"FOLLOW OFF","B",.95f,.45f,.40f);
+    else row(y-42*s,bumperTilts.load()?"LB / RB TO TURN":"LB / RB TO ROLL","R3",.94f,.96f,1,true);
     startRow("EXIT");
 }

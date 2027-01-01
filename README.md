@@ -1,4 +1,4 @@
-# DroneLock 1.2.2
+# DroneLock 1.3.0
 ## Freecam, Follow Drone, Camera Lock
 
 A camera mod for single-player GTA VI. Fly a free camera, let it travel with you like a drone, then lock the shot and keep playing while the camera holds its place beside you, your car or your aircraft. Or leave the camera standing where it is and walk into your own shot.
@@ -22,13 +22,15 @@ Hold **D-pad Down** and press **R3** to start. It starts from the picture on you
 | Left stick | Move forward, back and sideways |
 | Right stick | Turn and tilt |
 | RT / LT | Up / down |
-| LB / RB | Turn left / right |
+| LB / RB | Turn left / right, or roll the camera |
+| **R3** (without D-pad Down) | **Switch LB / RB between turn and roll** |
+| LB + RB together | Level the camera |
 | D-pad Left / Right | Zoom out / in |
 | **D-pad Down + A** | **Lock or unlock the camera** |
 | **D-pad Down + B** | **While locked: turn follow off or on** |
 | D-pad Down + R3 | Exit at any time |
 
-On the keyboard, use Down Arrow with X (start and exit), A or B. I J K L aims, the Freecam keys move, and Escape exits.
+On the keyboard, use Down Arrow with X (start and exit), A or B. I J K L aims, the Freecam keys move, Z and C roll, X levels, and Escape exits.
 
 While you frame the shot, the sticks and triggers only move the camera, also under a parachute. To start with X or Y instead of R3, set `StartButton` under `[Controller]` in `plugins/DroneLock.ini`. With X, the game's own camera choice on D-pad Down is hidden.
 
@@ -36,7 +38,7 @@ While you frame the shot, the sticks and triggers only move the camera, also und
 
 Once locked, the normal game controls are yours again and the shot stays in place.
 
-- **On foot and in cars** the camera follows your heading and keeps the horizon level.
+- **On foot and in cars** the camera follows your heading and keeps the horizon as you set it, level or rolled.
 - **In helicopters and planes** it is fixed to the aircraft: it pitches, banks and turns with it.
 - **Auto Drive** keeps running. LT and RT change its speed, and steering takes over.
 - **Aiming** a gun or binoculars shows the game's own view. The locked shot returns afterwards.
@@ -61,8 +63,8 @@ The sticks keep steering relative to the game's own hidden camera behind you. Fa
 | Slow | Ctrl (held) | . | Tilt the stick less |
 | Change the speed | Mouse wheel | + / - | |
 | Zoom in / out | R / F | * / / | D-pad Right / Left |
-| Roll | Z / C | 1 / 3 | |
-| Reset roll and zoom | X | 2 | D-pad Up |
+| Roll | Z / C | 1 / 3 | R3, then LB / RB |
+| Reset roll and zoom | X | 2 | D-pad Up (LB + RB: roll only) |
 | Hold the camera angle | / | | |
 
 Xbox controllers work directly. Other controllers, such as PlayStation ones, are read through the runner. The numpad needs Num Lock on.
@@ -92,6 +94,7 @@ On Windows, run `build.cmd` in an x64 Native Tools prompt of Visual Studio (MSVC
 
 ### Changes
 
+- **1.3.0:** Roll the camera with the controller, in Follow Drone and Freecam: R3 switches LB and RB between turn and roll, both together level it. A locked shot keeps its roll. Z, C and X do the same in Follow Drone on the keyboard.
 - **1.2.2:** Follow Drone starts exactly from the view you had, also from the cinematic camera, with the same zoom. Before, starting it in a car could jump to another shot. Freecam (F3) keeps the tilt of the shot as well.
 - **1.2.1:** The game's cinematic camera button works again after Follow Drone was used in a car. Before, it stayed blocked until the next start.
 - **1.2.0:** Freecam works with WASD, E and Q, Shift, Ctrl and the mouse wheel as well as the numpad, and with more controllers. Up to four keys per action. Changes to `DroneLock.ini` work while you play, unknown key names are reported in the log, and all F-keys can be used. Settings are now found when VISE runs plugins from its `.vise-hot` folder. Tequila support.

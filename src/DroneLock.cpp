@@ -987,6 +987,7 @@ void followClosingCamera(CamFrame* f,const ClosingView& c,ULONGLONG now,bool foc
 std::atomic<ULONGLONG> lastTick{0};
 bool scriptStalled(ULONGLONG now){auto t=lastTick.load();return t&&now>t&&now-t>400;}
 #include "FollowDrone.h"
+Bumpers freecamBumpers;
 void update(CamFrame* f) {
     if (!finite3(f->pos) || !finite3(f->fwd)) return;
 
@@ -1040,6 +1041,7 @@ void update(CamFrame* f) {
         g_velX=g_velY=g_velZ=0;
         if(g_on) {
             startView(f,!session && g_pauseTime);
+            freecamBumpers.begin();showBumpers(freecamBumpers);
             if(autoShower) recenterOrbit();
             else {   // keep the tilt the game's shot had; X or D-pad Up levels it
                 Vec4 r{},fw{},u{};basis(g_yaw,g_pitch,r,fw,u,g_kr,g_ku);
@@ -1097,6 +1099,11 @@ void update(CamFrame* f) {
     Vec4 pivot{};
     if(autoShower && !currentPivot(session,pivot)) return;
     const auto sticks=manualPad.load()?manualAxes():XINPUT_GAMEPAD{};
+    if(manualPad.load()) {
+        freecamBumpers.step(sticks.wButtons,stamp);showBumpers(freecamBumpers);
+        g_roll=remainderf(g_roll+freecamBumpers.bank(sticks.wButtons)*g_rollRate*.017453293f*dt,6.2831853f);
+        if(Bumpers::level(sticks.wButtons)) g_roll=0;
+    }
     // Keys that also belong to the game wait while a menu or the map is open.
     const bool typing=focus&&!scriptStalled(stamp);
     if (ownLook || g_frozen || autoShower || manualPad.load()) {
@@ -1127,7 +1134,7 @@ void update(CamFrame* f) {
             g_yaw = remainderf(g_yaw, 2.0f * 3.14159265f);  // spins forever, stays precise
         }
         if(manualPad.load() && !g_frozen){
-            g_yaw=remainderf(g_yaw+g_kyaw*bumperYaw(sticks.wButtons,axis(sticks.sThumbRX))*2.6f*dt,6.2831853f);
+            g_yaw=remainderf(g_yaw+g_kyaw*bumperYaw(freecamBumpers.turning(sticks.wButtons),axis(sticks.sThumbRX))*2.6f*dt,6.2831853f);
             g_pitch=fmaxf(-1.562f,fminf(1.562f,g_pitch+axis(sticks.sThumbRY)*(g_invertMouseY?-1.f:1.f)*1.6f*dt));
         }
         if(autoShower && focus && !g_frozen) {
@@ -1352,7 +1359,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void*) {
         g_log = _wfopen(logPath, L"w");
         loadIni();
         QueryPerformanceFrequency(&g_freq);
-        logf("DroneLock 1.2.2 for VISE loaded, waiting for the title");
+        logf("DroneLock 1.3.0 for VISE loaded, waiting for the title");
         if (HANDLE t = CreateThread(nullptr, 0, waitForTitle, nullptr, 0, nullptr)) CloseHandle(t);
         if (HANDLE t = CreateThread(nullptr, 0, watchIni, nullptr, 0, nullptr)) CloseHandle(t);
         installGamePad();
@@ -1370,10 +1377,10 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void*) {
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     if (!vise_host_compatible(host)) return VISE_ERR_ABI_MISMATCH;
     if (!info) return VISE_ERR_INVALID_ARG;
-    *info = {sizeof(*info), VISE_ABI_MAJOR, VISE_ABI_MINOR, viseshim::view("DroneLock"), viseshim::view("1.2.2"), viseshim::view("timmyty")};
+    *info = {sizeof(*info), VISE_ABI_MAJOR, VISE_ABI_MINOR, viseshim::view("DroneLock"), viseshim::view("1.3.0"), viseshim::view("timmyty")};
     viseshim::host = host; viseshim::hostReady = true;
     bool hasHud=host->register_hud && host->unregister_hud && host->register_hud(host->ctx,droneHud,nullptr,&droneHudId)==VISE_OK;
-    viseshim::log(hasHud?"DroneLock 1.2.2 ready with HUD":"DroneLock 1.2.2 ready without HUD");
+    viseshim::log(hasHud?"DroneLock 1.3.0 ready with HUD":"DroneLock 1.3.0 ready without HUD");
     return VISE_OK;
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {

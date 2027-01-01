@@ -361,6 +361,26 @@ int main(){
         }
         puts("PASS: the drone starts from the picture on screen, cinematic or not, with its tilt and zoom");
     }
+    {   // Tilting the horizon: R3 hands the bumpers over, both straighten, the tilt stays through a lock.
+        constexpr WORD L=XINPUT_GAMEPAD_LEFT_SHOULDER,R=XINPUT_GAMEPAD_RIGHT_SHOULDER,T=XINPUT_GAMEPAD_RIGHT_THUMB,D=XINPUT_GAMEPAD_DPAD_DOWN;
+        Bumpers b;b.begin();b.step(T|D,1);b.step(T,2);assert(!b.tilts&&!b.noteUntil);          // still held from the start
+        assert(b.turning(L)==L&&b.bank(L)==0);
+        b.step(0,3);b.step(T|D,4);b.step(0,5);assert(!b.tilts);b.step(T,6);b.step(T,7);assert(b.tilts&&b.noteUntil>6);b.step(0,8);
+        assert(b.turning(L|T)==T&&b.bank(L)==1&&b.bank(R)==-1&&b.bank(0)==0&&b.bank(L|R)==0&&Bumpers::level(L|R)&&!Bumpers::level(R));
+        b.step(T,9);assert(!b.tilts&&b.bank(R)==0);
+        FlyingCamera cam;DroneSample v{};v.id=4242;v.target={34,32,0,0};
+        auto shot=[]{CamFrame f{};f.pos={2,-5,1,1};f.fwd={0,1,0,0};f.right={1,0,0,0};f.up={0,0,1,0};f.fov=50;return f;};
+        auto f=shot();cam.step(f,v,.016f);assert(fabsf(f.right.z)<.001f);
+        v.bank=1;for(int i=0;i<60;i++){f=shot();cam.step(f,v,.016f);}
+        const float want=60*.016f*g_rollRate*.017453293f;
+        assert(fabsf(cam.roll-want)<.01f&&f.right.z>.3f&&fabsf(dot3(f.right,f.fwd))<.001f&&fabsf(f.fwd.y-1)<.001f);      // tilted right, aim unchanged
+        v.bank=0;for(int i=0;i<200;i++){f=shot();cam.step(f,v,.016f);}assert(fabsf(cam.roll-want)<.01f);                // stays
+        v.locked=true;for(int i=0;i<200;i++){f=shot();cam.step(f,v,.016f);}assert(fabsf(f.right.z-sinf(want))<.01f);
+        v.locked=false;v.level=true;for(int i=0;i<200;i++){f=shot();cam.step(f,v,.016f);}assert(cam.roll==0&&fabsf(f.right.z)<.001f);
+        v.level=false;v.bank=-1;for(int i=0;i<700;i++){f=shot();cam.step(f,v,.016f);}assert(fabsf(cam.roll)<=3.1416f&&finite3(f.right));    // all the way round
+        v.id=4243;v.bank=0;f=shot();cam.step(f,v,.016f);assert(cam.roll==0&&cam.bank==0);
+        puts("PASS: R3 switches the bumpers to tilt, the tilt stays, both bumpers straighten it");
+    }
     {   // B or A still held as the map closes belongs to the map; the next press counts.
         DroneChord m;m.absorb();
         assert(!m.edge(false,false,true,true));assert(!m.edge(false,false,false,true));assert(m.edge(true,true,false,true)==-1);
@@ -377,7 +397,12 @@ int main(){
         sendSample(p);seen[0]=0;droneHud(nullptr,&hud);return seen;
     };
     assert(!strcmp(shown(true,true),"CAMERA LOCKED|A|+|DOWN|UNLOCK|B|+|DOWN|FOLLOW OFF|R3|+|DOWN|EXIT|"));
-    assert(!strcmp(shown(true,false),"FREECAM|A|+|DOWN|LOCK|R3|+|DOWN|EXIT|"));
+    bumperTilts=false;assert(!strcmp(shown(true,false),"FREECAM|A|+|DOWN|LOCK|R3|LB / RB TO ROLL|R3|+|DOWN|EXIT|"));
+    bumperTilts=true;assert(!strcmp(shown(true,false),"FREECAM|A|+|DOWN|LOCK|R3|LB / RB TO TURN|R3|+|DOWN|EXIT|"));
+    bumperNote=GetTickCount64()+2000;assert(!strstr(shown(true,false),"RB: ROLL"));            // the row says it already
+    {DroneSample p{};p.stamp=GetTickCount64();p.active=true;p.started=1;p.car=p.air=true;sendSample(p);seen[0]=0;droneHud(nullptr,&hud);assert(!strcmp(seen,"LB / RB: ROLL|"));
+     p.locked=true;sendSample(p);seen[0]=0;droneHud(nullptr,&hud);assert(!*seen);}
+    bumperNote=0;bumperTilts=false;
     {DroneSample p{};p.stamp=GetTickCount64();p.menu=p.active=p.locked=p.fixed=true;sendSample(p);seen[0]=0;droneHud(nullptr,&hud);
      assert(!strcmp(seen,"CAMERA FIXED|A|+|DOWN|UNLOCK|B|+|DOWN|FOLLOW ON|R3|+|DOWN|EXIT|"));}
     assert(!strcmp(shown(false,false),"R3|FREECAM|"));

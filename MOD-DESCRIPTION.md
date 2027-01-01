@@ -1,16 +1,16 @@
-# DroneLock 1.2.2 | Freecam, Follow Drone, Camera Lock
+# DroneLock 1.3.0 | Freecam, Follow Drone, Camera Lock
 
 ## Short (viper-mods.com, under 386 characters)
 
-Fly a free camera, let it follow you like a drone, lock the shot and keep playing. Or leave it in place and walk into the shot. On foot, in cars and aircraft. D-pad Down + R3 starts and exits, Down + A locks, Down + B turns follow on or off. F3 is a full freecam for controller or WASD and mouse. Requires VISE, VODKA or Tequila, 1.0.2.1, single-player. Ko-fi: https://ko-fi.com/noxxon
+Fly a free camera, let it follow you like a drone, lock the shot and keep playing. Or leave it in place and walk into it. On foot, in cars, aircraft. D-pad Down + R3 starts/exits, Down + A locks, Down + B turns follow on or off. R3: roll with LB/RB. F3: freecam for controller or WASD and mouse. Requires VISE, VODKA or Tequila, 1.0.2.1, single-player. Ko-fi: https://ko-fi.com/noxxon
 
 ## Description
 
 DroneLock is a camera mod for single-player GTA VI. Fly a free camera, let it travel with you like a drone, then lock the shot and keep playing while the camera holds its place.
 
-Follow Drone: hold D-pad Down and press R3. The camera moves with you while you frame the shot. D-pad Down + A locks it and gives you the normal controls back. D-pad Down + R3 exits at any time.
+Follow Drone: hold D-pad Down and press R3. The camera moves with you while you frame the shot. R3 alone switches LB and RB between turning and rolling the camera, and both together level it. D-pad Down + A locks it and gives you the normal controls back. D-pad Down + R3 exits at any time.
 
-Camera Lock: on foot and in cars the camera follows your heading and stays level. In helicopters and planes it is fixed to the aircraft and banks with it. Auto Drive keeps running, and LT and RT change its speed. Aiming shows the game's own view, then the locked shot returns.
+Camera Lock: on foot and in cars the camera follows your heading and keeps the horizon as you set it. In helicopters and planes it is fixed to the aircraft and banks with it. Auto Drive keeps running, and LT and RT change its speed. Aiming shows the game's own view, then the locked shot returns.
 
 Follow off: with the camera locked, D-pad Down + B leaves it standing where it is, so you can walk, drive or fly around it or towards it. Press it again and the camera follows you from there.
 
@@ -32,6 +32,11 @@ On Tequila, F3 is also the key for Neural Rendering. Change one of the two: in T
 To uninstall: close the game and delete DroneLock.asi and DroneLock.ini from the plugins folder.
 
 ## Changelog
+
+1.3.0
+- Roll the camera with the controller, in Follow Drone and Freecam. R3 switches LB and RB between turn and roll, LB + RB together level it. Hold D-pad Down in Follow Drone to see it on screen.
+- A locked shot keeps its roll.
+- Follow Drone on the keyboard: Z and C roll, X levels.
 
 1.2.2
 - Follow Drone starts exactly from the view you had, also from the cinematic camera, with the same zoom. Before, starting it in a car could jump to another shot.
